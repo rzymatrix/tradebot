@@ -1,0 +1,36 @@
+# run_daily.ps1 - started by Windows Task Scheduler every weekday at 16:35 Kyiv time.
+# Step 1: Claude builds today's watchlist with the trading skills (analysis only).
+# Step 2: trader_ibkr.py places/manages paper orders with fixed rules via IB Gateway.
+# Your computer must be on and IB Gateway open and logged in to the PAPER account.
+
+$trader = "trader_ibkr.py"   # use "trader.py" to go back to Alpaca
+
+$dir = Split-Path -Parent $MyInvocation.MyCommand.Path
+Set-Location $dir
+New-Item -ItemType Directory -Force "$dir\logs" | Out-Null
+$log = "$dir\logs\$(Get-Date -Format yyyy-MM-dd).log"
+
+# Load keys saved with setx (scheduled tasks may not see a fresh environment)
+foreach ($k in "ALPACA_API_KEY","ALPACA_SECRET_KEY","FMP_API_KEY") {
+    Set-Item "env:$k" ([Environment]::GetEnvironmentVariable($k, "User"))
+}
+
+"===== $(Get-Date) =====" | Out-File -Append -Encoding utf8 $log
+
+# Skip weekends/holidays and stop early if IB Gateway is unreachable
+python "$dir\$trader" --check-open *>> $log
+if ($LASTEXITCODE -ne 0) {
+    "Market closed or broker unreachable (is IB Gateway running?) - nothing to do today." | Out-File -Append -Encoding utf8 $log
+    exit 0
+}
+
+# Step 1 - Claude: analysis only. It may run Python scripts and read/write files,
+# but is not given curl, so it cannot reach the broker.
+"--- Step 1: Claude builds watchlist ---" | Out-File -Append -Encoding utf8 $log
+claude -p "Use the paper-watchlist-builder skill to write today's watchlist.json in this folder. Do not place any orders." `
+    --allowedTools "Read,Write,Edit,Glob,Grep,Skill,Bash(python:*),Bash(py:*),Bash(ls:*),Bash(mkdir:*),Bash(cat:*)" `
+    *>> $log
+
+# Step 2 - trading is done by run_intraday.ps1 (scheduled every 5 minutes), which picks up
+# the new watchlist.json on its next run. Not run here, so two traders never overlap.
+"--- Step 2: handled by run_intraday.ps1 (every 5 minutes) ---" | Out-File -Append -Encoding utf8 $log
