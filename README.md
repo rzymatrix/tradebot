@@ -4,7 +4,7 @@ Paper-trading bot for Interactive Brokers (IB Gateway, paper account only).
 
 ## How it works
 
-1. **Daily analysis (`run_daily.ps1`, weekdays 16:35 Kyiv / 9:35 New York)**
+1. **Market analysis (`run_daily.ps1`, weekdays 16:35 Kyiv / 9:35 New York, then hourly until 22:35)**
    Claude Code runs the `paper-watchlist-builder` skill (`.claude/skills/`), which uses the
    [tradermonty/claude-trading-skills](https://github.com/tradermonty/claude-trading-skills) skills
    (distribution days, follow-through day, breadth, uptrend, market top, macro regime, sectors,
@@ -14,7 +14,7 @@ Paper-trading bot for Interactive Brokers (IB Gateway, paper account only).
    - `trader_ibkr.py` - swing trades from the watchlist: bracket orders (entry, stop, target),
      stops raised to breakeven at +1R, stale entries cancelled.
    - `intraday_momentum.py` - intraday momentum on 5-minute bars (VWAP + 20-bar EMA + volume),
-     protective stops, flat before the close. Follows the daily market posture for new buys.
+     protective stops, flat before the close. Follows the latest market posture (updated hourly) for new buys.
 
 ## Files
 

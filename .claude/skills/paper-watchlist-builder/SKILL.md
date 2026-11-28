@@ -1,6 +1,6 @@
 ---
 name: paper-watchlist-builder
-description: Each trading morning, run the tradermonty market-analysis and screening skills and write watchlist.json for the IBKR paper trading bot (trader_ibkr.py). Use when asked to build today's watchlist or when run by the daily schedule.
+description: Each trading day (hourly during the US session), run the tradermonty market-analysis and screening skills and write watchlist.json for the IBKR paper trading bot (trader_ibkr.py). Use when asked to build today's watchlist or when run by the hourly schedule.
 ---
 
 # Paper Watchlist Builder
@@ -31,7 +31,7 @@ need prices **through `yf_shim.py`** (in the project folder), which feeds them Y
 python yf_shim.py "<skill folder>/scripts/<script>.py" [the script's normal arguments]
 ```
 
-Skill folders are in `~/.claude/skills/` (on this PC: `C:\Users\s r\.claude\skills\`).
+Skill folders are in `~/.claude/skills/` (the `.claude\skills` folder in the Windows user's home folder).
 Use `--output-dir reports/` for every script. `exposure-coach` and `breakout-trade-planner` do not
 need prices, run them directly with `python`. Read each skill's SKILL.md for its arguments.
 

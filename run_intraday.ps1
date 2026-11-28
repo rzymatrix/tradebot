@@ -1,5 +1,5 @@
 # run_intraday.ps1 - started by Windows Task Scheduler every 5 minutes on weekdays.
-#   1. trader_ibkr.py        swing trades from Claude's daily watchlist.json (entries, breakeven stops)
+#   1. trader_ibkr.py        swing trades from Claude's latest watchlist.json (rewritten hourly) (entries, breakeven stops)
 #   2. intraday_momentum.py  intraday momentum buys/sells on 5-minute bars, flat before the close
 # Paper account only. When the market is closed both exit quietly and nothing is written.
 

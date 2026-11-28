@@ -1,4 +1,5 @@
-# run_daily.ps1 - started by Windows Task Scheduler every weekday at 16:35 Kyiv time.
+# run_daily.ps1 - started by Windows Task Scheduler every weekday at 16:35 Kyiv time,
+# then every 60 minutes until 22:35. Each run rewrites watchlist.json.
 # Step 1: Claude builds today's watchlist with the trading skills (analysis only).
 # Step 2: trader_ibkr.py places/manages paper orders with fixed rules via IB Gateway.
 # Your computer must be on and IB Gateway open and logged in to the PAPER account.

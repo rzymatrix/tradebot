@@ -9,7 +9,7 @@ Each run (US regular hours only, IB Gateway PAPER account only):
      VWAP and the 20-bar EMA on volume at least 1.5x the recent average,
   4. from 10 minutes before the close: cancels everything and sells all intraday positions (flat overnight).
 
-Follows Claude's daily market check: no new buys unless today's watchlist.json exists and its
+Follows Claude's latest (hourly) market check: no new buys unless today's watchlist.json exists and its
 posture is not cash/defensive. Total holdings stay under its exposure ceiling. Exits always run.
 Positions opened by trader_ibkr.py (swing trades) are never touched.
 
@@ -270,12 +270,12 @@ def main():
             if is_sell(v):
                 exit_position(sym, f"5m close {v['close']:.2f} below VWAP {v['vwap']:.2f} or EMA20 {v['ema']:.2f}")
 
-        # 3. entries - only when Claude's daily market check allows buying
+        # 3. entries - only when Claude's latest market check allows buying
         posture = str((wl.get("regime") or {}).get("posture", "")).lower()
         if wl.get("date") != today:
-            log("No watchlist for today yet (Claude's daily check), no new intraday buys.")
+            log("No watchlist for today yet (Claude's market check), no new intraday buys.")
         elif posture in ("cash", "defensive"):
-            log(f"Daily market check says '{posture}', no new intraday buys.")
+            log(f"Market check says '{posture}', no new intraday buys.")
         elif now < start + dt.timedelta(minutes=cfg["intraday_no_entry_first_min"]):
             log("Too soon after the open, no new buys yet.")
         elif now >= end - dt.timedelta(minutes=cfg["intraday_no_entry_last_min"]):
