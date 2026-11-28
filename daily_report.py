@@ -1,0 +1,226 @@
+"""
+daily_report.py - end-of-day summary of the IBKR PAPER account. READ-ONLY: places no orders.
+
+Prints a short message (for a phone notification) with:
+  - today's fills: bought / sold, quantity, price, realized P&L on sells
+  - open positions with unrealized P&L
+  - account value and today's gain/loss
+
+Run:  python daily_report.py                 (short message, one line per section)
+      python daily_report.py --full          (adds the detailed lines)
+      python daily_report.py --telegram      (also sends the full report to Telegram)
+      python daily_report.py --telegram-setup  (prints your chat id after you message the bot)
+
+Telegram needs two user environment variables (set them yourself with setx):
+  TELEGRAM_BOT_TOKEN   from @BotFather
+  TELEGRAM_CHAT_ID     from --telegram-setup
+"""
+import argparse
+import csv
+import datetime as dt
+import json
+import math
+import os
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from ib_async import IB, ExecutionFilter
+
+HOST, PORT = "127.0.0.1", 4002     # paper port only
+CLIENT_ID = 9                      # 7 = trader_ibkr, 8 = intraday_momentum
+NY = ZoneInfo("America/New_York")
+HERE = Path(__file__).resolve().parent
+UNSET = 1e300                      # IBKR uses ~1.8e308 for "no value"
+
+
+def money(x):
+    return f"{'+' if x > 0 else '-' if x < 0 else ''}${abs(x):,.2f}"
+
+
+def env(name):
+    """Read a variable saved with setx (scheduled tasks may not see a fresh environment)."""
+    value = (os.environ.get(name) or "").strip()
+    if not value and os.name == "nt":
+        value = _user_env(name)
+    return value
+
+
+def _user_env(name):
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as k:
+            return str(winreg.QueryValueEx(k, name)[0]).strip()
+    except OSError:
+        return ""
+
+
+def telegram_api(method, params):
+    token = env("TELEGRAM_BOT_TOKEN")
+    if not token:
+        raise RuntimeError("TELEGRAM_BOT_TOKEN is not set (setx TELEGRAM_BOT_TOKEN <token>)")
+    data = urllib.parse.urlencode(params).encode()
+    req = urllib.request.Request(f"https://api.telegram.org/bot{token}/{method}", data=data)
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            return json.loads(r.read().decode())
+    except urllib.error.HTTPError as e:      # don't let the token-bearing URL reach the logs
+        body = e.read().decode(errors="replace")[:200]
+        raise RuntimeError(f"Telegram {method} failed: HTTP {e.code} {body}") from None
+    except urllib.error.URLError as e:
+        raise RuntimeError(f"Telegram {method} failed: {e.reason}") from None
+
+
+def telegram_send(text):
+    chat = env("TELEGRAM_CHAT_ID")
+    if not chat:
+        raise RuntimeError("TELEGRAM_CHAT_ID is not set (run: python daily_report.py --telegram-setup)")
+    res = telegram_api("sendMessage", {"chat_id": chat, "text": text[:4000]})
+    if not res.get("ok"):
+        raise RuntimeError(f"Telegram refused the message: {res.get('description')}")
+
+
+def telegram_setup():
+    res = telegram_api("getUpdates", {})
+    chats = {}
+    for u in res.get("result", []):
+        m = u.get("message") or u.get("channel_post") or {}
+        c = m.get("chat") or {}
+        if "id" in c:
+            chats[c["id"]] = c.get("username") or c.get("title") or c.get("first_name") or ""
+    if not chats:
+        print("No messages found. Open your bot in Telegram, send it any message (e.g. 'hi'), then run this again.")
+        return 1
+    for cid, name in chats.items():
+        print(f"chat id {cid}  ({name})")
+    print("Save it with:  setx TELEGRAM_CHAT_ID <chat id>")
+    return 0
+
+
+def prev_equity(today):
+    """Last saved equity before today, from equity_log.csv (written by trader_ibkr.py)."""
+    path = HERE / "equity_log.csv"
+    if not path.exists():
+        return None
+    with path.open(newline="", encoding="utf-8") as f:
+        rows = [r for r in csv.DictReader(f) if r.get("date", "") < today.isoformat()]
+    try:
+        return float(rows[-1]["equity"]) if rows else None
+    except (KeyError, ValueError):
+        return None
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--full", action="store_true")
+    ap.add_argument("--telegram", action="store_true", help="also send the full report to Telegram")
+    ap.add_argument("--telegram-setup", action="store_true", help="print the chat id of whoever messaged the bot")
+    args = ap.parse_args()
+
+    if args.telegram_setup:
+        try:
+            return telegram_setup()
+        except RuntimeError as e:
+            print(e)
+            return 2
+
+    lines = []
+    code = build_report(lines, args.full or args.telegram)
+    text = "\n".join(lines)
+    print(text)
+    if args.telegram:
+        try:
+            telegram_send(text)
+            print("Sent to Telegram.")
+        except RuntimeError as e:
+            print(e)
+            return 2
+    return code
+
+
+def build_report(out, full):
+    """Append the report lines to `out`. Returns 0 on success, 1 if the account could not be read."""
+    print = out.append                       # collect lines instead of printing them
+
+    ib = IB()
+    try:
+        ib.connect(HOST, PORT, clientId=CLIENT_ID, timeout=20, readonly=True)
+    except Exception as e:
+        print(f"Tradebot report failed: could not reach IB Gateway on port {PORT} ({e}). Is it open and logged in?")
+        return 1
+    try:
+        accounts = ib.managedAccounts()
+        if not accounts or not accounts[0].startswith("DU"):
+            print(f"Tradebot report: account {accounts} is not a paper account - stopping.")
+            return 1
+        account = accounts[0]
+        today = dt.datetime.now(NY).date()
+
+        # ---- today's fills
+        fills = [f for f in ib.reqExecutions(ExecutionFilter())
+                 if f.execution.time.astimezone(NY).date() == today and f.contract.secType == "STK"]
+        by_sym = {}
+        for f in fills:
+            e = f.execution
+            side = "BOT" if e.side == "BOT" else "SLD"
+            d = by_sym.setdefault((f.contract.symbol, side), {"qty": 0.0, "cost": 0.0, "pnl": 0.0, "comm": 0.0})
+            d["qty"] += e.shares
+            d["cost"] += e.shares * e.price
+            cr = f.commissionReport
+            if cr and cr.realizedPNL and abs(cr.realizedPNL) < UNSET:
+                d["pnl"] += cr.realizedPNL
+            if cr and cr.commission and abs(cr.commission) < UNSET:
+                d["comm"] += cr.commission
+        bought = [f"{s} {d['qty']:g}@{d['cost'] / d['qty']:.2f}" for (s, side), d in by_sym.items() if side == "BOT"]
+        sold = [f"{s} {d['qty']:g}@{d['cost'] / d['qty']:.2f} ({money(d['pnl'])})"
+                for (s, side), d in by_sym.items() if side == "SLD"]
+        realized = sum(d["pnl"] for d in by_sym.values())
+
+        # ---- open positions
+        port = [i for i in ib.portfolio(account) if i.position and i.contract.secType == "STK"]
+        unreal = sum(float(i.unrealizedPNL or 0) for i in port if abs(float(i.unrealizedPNL or 0)) < UNSET)
+        held = [f"{i.contract.symbol} {i.position:g} ({money(float(i.unrealizedPNL or 0))})" for i in port]
+
+        # ---- account
+        summary = {v.tag: v.value for v in ib.accountSummary(account)
+                   if v.tag in ("NetLiquidation", "TotalCashValue")}
+        equity = float(summary.get("NetLiquidation", "nan"))
+        day_pnl = None
+        pnl = ib.reqPnL(account)
+        ib.sleep(3)
+        if pnl.dailyPnL is not None and not math.isnan(pnl.dailyPnL) and abs(pnl.dailyPnL) < UNSET:
+            day_pnl = pnl.dailyPnL
+        ib.cancelPnL(account)
+        if day_pnl is None:
+            prev = prev_equity(today)
+            if prev:
+                day_pnl = equity - prev
+
+        # ---- message
+        parts = [f"Tradebot {today:%a %d %b}"]
+        parts.append("Bought: " + (", ".join(bought) if bought else "none"))
+        parts.append("Sold: " + (", ".join(sold) if sold else "none"))
+        parts.append("Holding: " + (", ".join(held) if held else "none"))
+        day_txt = f"{money(day_pnl)} today ({day_pnl / (equity - day_pnl) * 100:+.2f}%)" if day_pnl is not None else "day P&L n/a"
+        parts.append(f"Account ${equity:,.2f}, {day_txt}; realized {money(realized)}, open {money(unreal)}")
+        print(("\n" if full else " | ").join(parts))
+
+        if full:
+            print("")
+            for (s, side), d in sorted(by_sym.items()):
+                print(f"  {side} {s}: {d['qty']:g} sh avg {d['cost'] / d['qty']:.2f}, "
+                      f"realized {money(d['pnl'])}, commission ${d['comm']:.2f}")
+            for i in port:
+                print(f"  HOLD {i.contract.symbol}: {i.position:g} sh avg {i.averageCost:.2f}, "
+                      f"now {i.marketPrice:.2f}, unrealized {money(float(i.unrealizedPNL or 0))}")
+            print(f"  Cash ${float(summary.get('TotalCashValue', 0)):,.2f}")
+        return 0
+    finally:
+        ib.disconnect()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

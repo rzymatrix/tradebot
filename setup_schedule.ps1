@@ -8,7 +8,8 @@
 #
 # For a few weeks in March and Oct/Nov the US and Europe change clocks on different dates;
 # adjust the PaperTrader time then if needed.
-# Remove with: Unregister-ScheduledTask -TaskName PaperTrader,PaperTraderIntraday -Confirm:$false
+# PaperTraderReport    23:10 Kyiv: end-of-day account report to Telegram (run_report.ps1).
+# Remove with: Unregister-ScheduledTask -TaskName PaperTrader,PaperTraderIntraday,PaperTraderReport -Confirm:$false
 
 $dir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $days = "Monday", "Tuesday", "Wednesday", "Thursday", "Friday"
@@ -39,5 +40,11 @@ $intraSettings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan 
 Register-ScheduledTask -TaskName "PaperTraderIntraday" -Action (New-PsAction "run_intraday.ps1") `
     -Trigger $intra -Settings $intraSettings -Force | Out-Null
 
-Get-ScheduledTask -TaskName PaperTrader, PaperTraderIntraday | Format-Table TaskName, State
-"Created: PaperTrader (weekdays hourly 16:35-22:35) and PaperTraderIntraday (weekdays every 5 min, 15:30-23:59)."
+# End-of-day report to Telegram, 10 minutes after the US close
+$report = New-ScheduledTaskTrigger -Weekly -DaysOfWeek $days -At "23:10"
+$reportSettings = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 5)
+Register-ScheduledTask -TaskName "PaperTraderReport" -Action (New-PsAction "run_report.ps1") `
+    -Trigger $report -Settings $reportSettings -Force | Out-Null
+
+Get-ScheduledTask -TaskName PaperTrader, PaperTraderIntraday, PaperTraderReport | Format-Table TaskName, State
+"Created: PaperTrader (weekdays hourly 16:35-22:35), PaperTraderIntraday (weekdays every 5 min, 15:30-23:59) and PaperTraderReport (weekdays 23:10, Telegram)."

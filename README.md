@@ -15,6 +15,8 @@ Paper-trading bot for Interactive Brokers (IB Gateway, paper account only).
      stops raised to breakeven at +1R, stale entries cancelled.
    - `intraday_momentum.py` - intraday momentum on 5-minute bars (VWAP + 20-bar EMA + volume),
      protective stops, flat before the close. Follows the latest market posture (updated hourly) for new buys.
+3. **End-of-day report (`run_report.ps1`, weekdays 23:10 Kyiv)** - `daily_report.py --telegram` sends
+   today's buys/sells with P&L, open positions and the account's daily gain/loss to Telegram.
 
 ## Files
 
@@ -25,15 +27,19 @@ Paper-trading bot for Interactive Brokers (IB Gateway, paper account only).
 | `yf_shim.py` | Runs tradermonty skill scripts with Yahoo Finance prices instead of FMP |
 | `earnings_check.py` | Next earnings date per ticker (Yahoo) |
 | `ibkr_test.py` | Read-only connection test |
-| `run_daily.ps1`, `run_intraday.ps1` | Scheduled runners |
+| `daily_report.py` | Read-only end-of-day report (fills, P&L, balance), sent to Telegram |
+| `run_daily.ps1`, `run_intraday.ps1`, `run_report.ps1` | Scheduled runners |
 | `setup_schedule.ps1` | Creates the Windows scheduled tasks |
 | `trader.py` | Older Alpaca paper version |
 
 ## Setup
 
 ```
-pip install ib_async yfinance pandas
+pip install ib_async yfinance pandas pyyaml pandas_market_calendars
 setx FMP_API_KEY <your key>
+setx TELEGRAM_BOT_TOKEN <token from @BotFather>
+python daily_report.py --telegram-setup      # after messaging your bot; prints the chat id
+setx TELEGRAM_CHAT_ID <chat id>
 python ibkr_test.py
 powershell -ExecutionPolicy Bypass -File setup_schedule.ps1
 ```
