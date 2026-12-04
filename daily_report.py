@@ -30,6 +30,8 @@ from zoneinfo import ZoneInfo
 
 from ib_async import IB, ExecutionFilter
 
+import bots
+
 HOST, PORT = "127.0.0.1", 4002     # paper port only
 CLIENT_ID = 9                      # 7 = trader_ibkr, 8 = intraday_momentum
 NY = ZoneInfo("America/New_York")
@@ -141,6 +143,24 @@ def main():
     return code
 
 
+def bot_prev_equity(name, today):
+    """The bot's equity at the end of the previous trading day (its equity log), else its capital."""
+    path = HERE / bots.BOTS[name]["equity_log"]
+    if path.exists():
+        with path.open(newline="", encoding="utf-8") as f:
+            rows = [r for r in csv.DictReader(f) if r.get("date", "") < today.isoformat()]
+        try:
+            if rows:
+                return float(rows[-1]["equity"])
+        except (KeyError, ValueError):
+            pass
+    return bots.BOTS[name]["capital"]
+
+
+def pct(x):
+    return f"{x * 100:+.2f}%"
+
+
 def build_report(out, full):
     """Append the report lines to `out`. Returns 0 on success, 1 if the account could not be read."""
     print = out.append                       # collect lines instead of printing them
@@ -158,6 +178,8 @@ def build_report(out, full):
             return 1
         account = accounts[0]
         today = dt.datetime.now(NY).date()
+        if BY_BOT:
+            return bot_report(ib, account, today, print, full)
 
         # ---- today's fills
         fills = [f for f in ib.reqExecutions(ExecutionFilter())
@@ -220,6 +242,62 @@ def build_report(out, full):
         return 0
     finally:
         ib.disconnect()
+
+
+def bot_report(ib, account, today, print, full):
+    """One section per bot (its own $100k book, from fills_ledger.csv) and a head-to-head line."""
+    # read-only: the 5-minute runner owns the ledger file, so the report never writes it
+    ledger = bots.sync_ledger(ib, dry_run=True, log=lambda m: None)
+    prices = bots.account_prices(ib, account)
+    results = {}
+    print(f"Tradebot {today:%a %d %b}")
+    for name, cfg in bots.BOTS.items():
+        book = bots.Book(name, ledger)
+        today_fills = [r for r in book.fills
+                       if dt.datetime.fromisoformat(r["time"]).astimezone(NY).date() == today]
+        bought = [f"{r['symbol']} {float(r['shares']):g}@{float(r['price']):.2f}"
+                  for r in today_fills if r["side"] == "BUY"]
+        sold = [f"{r['symbol']} {float(r['shares']):g}@{float(r['price']):.2f} ({money(r.get('pnl', 0))})"
+                for r in today_fills if r["side"] == "SELL"]
+        realized_today = sum(r.get("pnl", 0) for r in today_fills if r["side"] == "SELL")
+        held = [f"{s} {q:g} ({money((prices.get(s, book.avg[s]) - book.avg[s]) * q)})"
+                for s, q in book.positions().items()]
+        equity = book.equity(prices)
+        prev = bot_prev_equity(name, today)
+        total = equity / book.capital - 1
+        results[name] = total
+
+        print("")
+        print(f"{cfg['label']}: ${equity:,.2f}, {money(equity - prev)} today ({pct(equity / prev - 1)}), "
+              f"{pct(total)} since start")
+        print("  Bought: " + (", ".join(bought) if bought else "none"))
+        print("  Sold: " + (", ".join(sold) if sold else "none") +
+              (f" - realized {money(realized_today)}" if sold else ""))
+        print("  Holding: " + (", ".join(held) if held else "none"))
+        if full:
+            print(f"  Cash ${book.cash:,.2f}, realized since start {money(book.realized)}, "
+                  f"open {money(book.unrealized(prices))}, commissions ${book.commissions:,.2f}")
+
+    print("")
+    (a, ra), (b, rb) = results.items()
+    if abs(ra - rb) < 0.00005:
+        print(f"Head to head: level ({pct(ra)} each)")
+    else:
+        lead, lag = (a, b) if ra > rb else (b, a)
+        print(f"Head to head: {bots.BOTS[lead]['label']} leads by {abs(ra - rb) * 100:.2f} points "
+              f"({pct(results[lead])} vs {pct(results[lag])})")
+
+    summary = {v.tag: v.value for v in ib.accountSummary(account) if v.tag == "NetLiquidation"}
+    if "NetLiquidation" in summary:
+        print(f"Whole paper account: ${float(summary['NetLiquidation']):,.2f} (includes interest, "
+              "which neither bot counts)")
+    problems = bots.reconcile(ib, account, ledger)
+    if problems:
+        print("WARNING - books don't match IBKR: " + "; ".join(problems))
+    return 0
+
+
+BY_BOT = True        # False = the old single-account report
 
 
 if __name__ == "__main__":

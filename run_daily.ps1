@@ -19,7 +19,7 @@ foreach ($k in "ALPACA_API_KEY","ALPACA_SECRET_KEY","FMP_API_KEY") {
 "===== $(Get-Date) =====" | Out-File -Append -Encoding utf8 $log
 
 # Skip weekends/holidays and stop early if IB Gateway is unreachable
-python "$dir\$trader" --check-open *>> $log
+python "$dir\$trader" --check-open 2>&1 | ForEach-Object { "$_" } | Out-File -Append -Encoding utf8 $log
 if ($LASTEXITCODE -ne 0) {
     "Market closed or broker unreachable (is IB Gateway running?) - nothing to do today." | Out-File -Append -Encoding utf8 $log
     exit 0
@@ -28,9 +28,9 @@ if ($LASTEXITCODE -ne 0) {
 # Step 1 - Claude: analysis only. It may run Python scripts and read/write files,
 # but is not given curl, so it cannot reach the broker.
 "--- Step 1: Claude builds watchlist ---" | Out-File -Append -Encoding utf8 $log
-claude -p "Use the paper-watchlist-builder skill to write today's watchlist.json in this folder. Do not place any orders." `
+claude -p "Use the paper-watchlist-builder skill to write today's watchlist.json and watchlist_risky.json in this folder. Do not place any orders." `
     --allowedTools "Read,Write,Edit,Glob,Grep,Skill,Bash(python:*),Bash(py:*),Bash(ls:*),Bash(mkdir:*),Bash(cat:*)" `
-    *>> $log
+    2>&1 | ForEach-Object { "$_" } | Out-File -Append -Encoding utf8 $log
 
 # Step 2 - trading is done by run_intraday.ps1 (scheduled every 5 minutes), which picks up
 # the new watchlist.json on its next run. Not run here, so two traders never overlap.

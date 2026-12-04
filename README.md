@@ -2,6 +2,26 @@
 
 Paper-trading bot for Interactive Brokers (IB Gateway, paper account only).
 
+## Two bots, one paper account
+
+Two bots trade side by side for comparison, each with its own $100,000 book (`bots.py`;
+the paper account is set to $200,000):
+
+| | Main (careful) | Risky |
+|---|---|---|
+| Watchlist | `watchlist.json` | `watchlist_risky.json` |
+| Cash/defensive market | no new buys | keeps buying, at least 30% of its book in stocks |
+| SEVERE distribution days | always cash | buys if a follow-through day is confirmed (ceiling 40%), else 30% |
+| Risk per swing trade / max position | 1% / 15% | 2% / 25% |
+| Reward/risk, stop distance | >= 2, within 10% | >= 1.5, within 12% |
+| Intraday trade size, volume trigger | 5%, 1.5x | 10%, 1.2x |
+| Order tags | `pst-`, `pim-` | `rst-`, `rim-` |
+
+IBKR sees one account, so each bot's money is rebuilt from IBKR's own fills: every run copies new
+executions into `fills_ledger.csv`, and each fill belongs to the bot whose tag is on the order.
+The bots never hold the same stock at once (IBKR would merge the positions). Account interest is
+not counted in either book. The daily Telegram report shows both bots and who is ahead.
+
 ## How it works
 
 1. **Market analysis (`run_daily.ps1`, weekdays 16:35 Kyiv / 9:35 New York, then hourly until 22:35)**
@@ -15,6 +35,9 @@ Paper-trading bot for Interactive Brokers (IB Gateway, paper account only).
      stops raised to breakeven at +1R, stale entries cancelled.
    - `intraday_momentum.py` - intraday momentum on 5-minute bars (VWAP + 20-bar EMA + volume),
      protective stops, flat before the close. Follows the latest market posture (updated hourly) for new buys.
+0. **Pre-market check (`run_precheck.ps1`, 10 minutes before the US open)** - `health_check.py` checks
+   IB Gateway (logged in to a paper account), the scheduled tasks, the claude CLI, the FMP key and
+   Yahoo prices, then sends "everything is working" or a list of what is wrong to Telegram.
 3. **End-of-day report (`run_report.ps1`, weekdays 23:10 Kyiv)** - `daily_report.py --telegram` sends
    today's buys/sells with P&L, open positions and the account's daily gain/loss to Telegram.
 
@@ -22,13 +45,15 @@ Paper-trading bot for Interactive Brokers (IB Gateway, paper account only).
 
 | File | Purpose |
 |---|---|
-| `trader_ibkr.py` | Swing trade executor (IBKR paper) |
-| `intraday_momentum.py` | Intraday momentum trader (IBKR paper) |
+| `bots.py` | The two bots' settings and books (fills ledger) |
+| `trader_ibkr.py` | Swing trade executor (IBKR paper), `--bot main` or `--bot risky` |
+| `intraday_momentum.py` | Intraday momentum trader (IBKR paper), `--bot main` or `--bot risky` |
 | `yf_shim.py` | Runs tradermonty skill scripts with Yahoo Finance prices instead of FMP |
 | `earnings_check.py` | Next earnings date per ticker (Yahoo) |
 | `ibkr_test.py` | Read-only connection test |
 | `daily_report.py` | Read-only end-of-day report (fills, P&L, balance), sent to Telegram |
-| `run_daily.ps1`, `run_intraday.ps1`, `run_report.ps1` | Scheduled runners |
+| `health_check.py` | Read-only pre-market health check, sent to Telegram |
+| `run_daily.ps1`, `run_intraday.ps1`, `run_report.ps1`, `run_precheck.ps1` | Scheduled runners |
 | `setup_schedule.ps1` | Creates the Windows scheduled tasks |
 | `trader.py` | Older Alpaca paper version |
 

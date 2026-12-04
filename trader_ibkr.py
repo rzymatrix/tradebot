@@ -10,10 +10,14 @@ This script only:
   4. places new bracket orders (entry + stop-loss + target) from today's watchlist,
   5. logs everything.
 
+Two bots share the paper account, each with its own $100,000 book (see bots.py):
+--bot main (default, careful rules) or --bot risky (looser rules, for comparison).
+Each bot only sees and manages its own shares and orders.
+
 Usage (IB Gateway open and logged in to the PAPER account):
-  python trader_ibkr.py              normal run
-  python trader_ibkr.py --dry-run    show what it would do, send nothing, write nothing
-  python trader_ibkr.py --check-open exit 0 if the US market is open now, 1 if not
+  python trader_ibkr.py [--bot risky]              normal run
+  python trader_ibkr.py [--bot risky] --dry-run    show what it would do, send nothing, write nothing
+  python trader_ibkr.py --check-open               exit 0 if the US market is open now, 1 if not
 
 Needs: pip install ib_async yfinance
 """
@@ -27,12 +31,17 @@ import sys
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from types import SimpleNamespace
+
 from ib_async import IB, Stock
+
+import bots
 
 # ---------------------------------------------------------------- hard limits
 HOST = "127.0.0.1"
 PAPER_PORT = 4002          # IB Gateway PAPER. Live (4001) is never used.
-CLIENT_ID = 7              # keep fixed: IBKR only lets the same client id modify its own orders
+CLIENT_ID = 7              # per bot (bots.py), kept fixed: IBKR only lets the same client id modify its own orders
+CHECK_CLIENT_ID = 10       # read-only --check-open (8/18 intraday, 9 daily_report, 11 health_check, 17 risky swing)
 NY = ZoneInfo("America/New_York")
 
 DEFAULTS = {
@@ -46,10 +55,19 @@ DEFAULTS = {
 CEILINGS = {
     "risk_per_trade": 0.02, "max_position_pct": 0.25, "max_stop_distance": 0.15, "max_chase": 0.05,
 }
-REF_PREFIX = "pst-"        # orderRef tag on every order this bot places: pst-YYYY-MM-DD-SYMBOL
+REF_PREFIX = "pst-"        # orderRef tag on every order this bot places: pst-YYYY-MM-DD-SYMBOL (risky: rst-)
 HERE = Path(__file__).resolve().parent
 SYMBOL_RE = re.compile(r"^[A-Z][A-Z0-9.]{0,9}$")
 DRY_RUN = False
+BOT_NAME = "main"
+BOT = bots.BOTS["main"]
+
+
+def set_bot(name):
+    """Switch every per-bot setting (tags, client id, files) to bot `name`."""
+    global BOT_NAME, BOT, REF_PREFIX, CLIENT_ID
+    BOT_NAME, BOT = name, bots.BOTS[name]
+    REF_PREFIX, CLIENT_ID = BOT["swing_ref"], BOT["swing_client"]
 
 
 def log(msg):
@@ -58,7 +76,8 @@ def log(msg):
 
 def load_config():
     cfg = dict(DEFAULTS)
-    path = HERE / "config.json"
+    cfg.update(BOT["swing_overrides"])
+    path = HERE / BOT["config"]
     if path.exists():
         for k, v in json.loads(path.read_text(encoding="utf-8")).items():
             if k in cfg:
@@ -80,7 +99,7 @@ def load_json(path, default):
 
 def save_state(state):
     if not DRY_RUN:
-        (HERE / "state_ibkr.json").write_text(json.dumps(state, indent=2), encoding="utf-8")
+        (HERE / BOT["swing_state"]).write_text(json.dumps(state, indent=2), encoding="utf-8")
 
 
 def append_csv(name, row, header):
@@ -112,7 +131,7 @@ def upsert_daily_csv(name, row, header):
 
 
 def trade_log(action, symbol, qty="", entry="", stop="", target="", detail=""):
-    append_csv("trades_log.csv",
+    append_csv(BOT["trades_log"],
                [dt.datetime.now().isoformat(timespec="seconds"), action, symbol, qty, entry, stop, target, detail],
                ["timestamp", "action", "symbol", "qty", "entry", "stop", "target", "detail"])
 
@@ -136,10 +155,10 @@ def validate_candidate(c, cfg):
 
 
 # ---------------------------------------------------------------- IBKR helpers
-def connect():
+def connect(client_id=CLIENT_ID):
     ib = IB()
     try:
-        ib.connect(HOST, PAPER_PORT, clientId=CLIENT_ID, timeout=20, readonly=DRY_RUN)
+        ib.connect(HOST, PAPER_PORT, clientId=client_id, timeout=20, readonly=DRY_RUN)
     except Exception as e:
         sys.exit(f"Cannot connect to IB Gateway on port {PAPER_PORT}: {e}. "
                  "Is IB Gateway open and logged in to the PAPER account?")
@@ -196,7 +215,7 @@ def our_trades(ib):
 
 
 def ref_date(ref):
-    m = re.match(r"pst-(\d{4}-\d{2}-\d{2})-", ref or "")
+    m = re.match(re.escape(REF_PREFIX) + r"(\d{4}-\d{2}-\d{2})-", ref or "")
     return dt.date.fromisoformat(m.group(1)) if m else None
 
 
@@ -257,31 +276,37 @@ def mark_closed(portfolio, trades, state):
             del state["trades"][sym]
 
 
-def place_new_entries(ib, account, cfg, equity, portfolio, trades, state, today):
-    wl = load_json(HERE / "watchlist.json", None)
+def place_new_entries(ib, account, cfg, equity, portfolio, trades, state, today, taken=()):
+    """`taken` = symbols the whole account holds or has orders in (either bot): never bought here,
+    because IBKR would merge the two bots' shares into one position."""
+    wl_name = BOT["watchlist"]
+    wl = load_json(HERE / wl_name, None)
     if not wl:
-        log("No watchlist.json found, no new buys today.")
+        log(f"No {wl_name} found, no new buys today.")
         return
     if wl.get("date") != today.isoformat():
-        log(f"watchlist.json is dated {wl.get('date')}, not today ({today}). No new buys.")
+        log(f"{wl_name} is dated {wl.get('date')}, not today ({today}). No new buys.")
         return
     regime = wl.get("regime") or {}
     posture = str(regime.get("posture", "")).lower()
     log(f"Regime: {posture or 'unknown'} - {regime.get('summary', '')}")
-    if posture in ("cash", "defensive"):
+    if posture in ("cash", "defensive") and not BOT["allow_cash_posture"]:
         log("Posture is cash/defensive, no new buys.")
         return
     ceiling_pct = regime.get("exposure_ceiling_pct")
     if not isinstance(ceiling_pct, (int, float)):
         log("No exposure ceiling in watchlist, using 50%.")
         ceiling_pct = 50
+    if ceiling_pct < BOT["min_exposure_pct"]:
+        log(f"{BOT['label']} bot: raising the exposure ceiling {ceiling_pct}% -> {BOT['min_exposure_pct']}%")
+        ceiling_pct = BOT["min_exposure_pct"]
     ceiling = max(0.0, min(float(ceiling_pct), 100.0)) / 100 * equity
 
     held = {i.contract.symbol for i in portfolio if i.position}
     pending_buys = [t for t in trades if t.order.action == "BUY" and not t.order.parentId]
     invested = sum(abs(float(i.marketValue)) for i in portfolio if i.position)
     invested += sum(t.order.totalQuantity * (t.order.lmtPrice or 0) for t in pending_buys)
-    busy = held | {t.contract.symbol for t in trades}
+    busy = held | {t.contract.symbol for t in trades} | set(taken)
     placed_today = state.setdefault("placed", {}).setdefault(today.isoformat(), [])
     rejected_today = state.setdefault("rejected", {}).setdefault(today.isoformat(), [])
     for old in [d for d in state["placed"] if d < (today - dt.timedelta(days=30)).isoformat()]:
@@ -299,7 +324,7 @@ def place_new_entries(ib, account, cfg, equity, portfolio, trades, state, today)
                 rejected_today.append(sym)
             continue
         if sym in busy or sym in placed_today:
-            log(f"{sym}: already held, pending, or traded today - skipping")
+            log(f"{sym}: already held, pending, traded today or used by the other bot - skipping")
             continue
         contract = Stock(sym, "SMART", "USD")
         if not ib.qualifyContracts(contract):
@@ -368,11 +393,15 @@ def main():
     ap = argparse.ArgumentParser(description="Paper-only IBKR executor for watchlist.json")
     ap.add_argument("--dry-run", action="store_true", help="send no orders, write no files")
     ap.add_argument("--check-open", action="store_true", help="exit 0 if market open, 1 if closed")
+    ap.add_argument("--bot", choices=sorted(bots.BOTS), default="main", help="which bot's book to trade")
     args = ap.parse_args()
     DRY_RUN = args.dry_run or args.check_open
+    set_bot(args.bot)
 
     cfg = load_config()
-    ib, account = connect()
+    # --check-open is read-only and runs at the same minute as the 5-minute trader,
+    # so it uses its own client id instead of 7 (IBKR rejects a duplicate id).
+    ib, account = connect(CHECK_CLIENT_ID if args.check_open else CLIENT_ID)
     try:
         is_open, now_ny = market_open_now(ib)
         today = now_ny.date()
@@ -380,32 +409,41 @@ def main():
             log(f"Market is {'OPEN' if is_open else 'CLOSED'} (New York time {now_ny:%Y-%m-%d %H:%M})")
             sys.exit(0 if is_open else 1)
 
-        log(f"=== trader_ibkr.py {'(DRY RUN) ' if DRY_RUN else ''}- account {account} - "
+        log(f"=== trader_ibkr.py {'(DRY RUN) ' if DRY_RUN else ''}- bot {BOT_NAME} - account {account} - "
             f"New York time {now_ny:%Y-%m-%d %H:%M} ===")
         if not is_open and not DRY_RUN:
             log("Market closed. Nothing to do.")
             return
 
-        summary = {v.tag: v.value for v in ib.accountSummary(account)}
-        equity = float(summary["NetLiquidation"])
-        state = load_json(HERE / "state_ibkr.json", {})
-        state.setdefault("start_equity", equity)
+        # This bot's own book (bots.py): its cash and shares, not the whole account's.
+        ledger = bots.sync_ledger(ib, DRY_RUN, log)
+        book = bots.Book(BOT_NAME, ledger)
+        prices = bots.account_prices(ib, account)
+        equity = book.equity(prices)
+        state = load_json(HERE / BOT["swing_state"], {})
 
-        portfolio = [i for i in ib.portfolio(account) if i.contract.secType == "STK"]
+        portfolio = [SimpleNamespace(contract=SimpleNamespace(symbol=s), position=q,
+                                     averageCost=book.avg[s], marketPrice=prices.get(s, book.avg[s]),
+                                     marketValue=q * prices.get(s, book.avg[s]),
+                                     unrealizedPNL=(prices.get(s, book.avg[s]) - book.avg[s]) * q)
+                     for s, q in book.positions().items()]
         trades = our_trades(ib)
         cancel_stale_entries(ib, trades, today)
         if not DRY_RUN:
             ib.sleep(2)
             trades = our_trades(ib)
+        taken = {p.contract.symbol for p in ib.positions(account) if p.position} | \
+                {t.contract.symbol for t in ib.openTrades() if not t.isDone()}
         manage_positions(ib, portfolio, trades, state)
         mark_closed(portfolio, trades, state)
-        place_new_entries(ib, account, cfg, equity, portfolio, trades, state, today)
+        place_new_entries(ib, account, cfg, equity, portfolio, trades, state, today, taken)
 
-        start = float(state["start_equity"])
-        log(f"Equity {equity:,.2f} ({equity / start - 1:+.2%} since start {start:,.2f}), "
-            f"cash {float(summary.get('TotalCashValue', 0)):,.2f}, {len([i for i in portfolio if i.position])} positions")
-        upsert_daily_csv("equity_log.csv", [today.isoformat(), f"{equity:.2f}", summary.get("TotalCashValue", ""),
-                                            len([i for i in portfolio if i.position])],
+        start = book.capital
+        log(f"{BOT['label']} book: equity {equity:,.2f} ({equity / start - 1:+.2%} since start {start:,.0f}), "
+            f"cash {book.cash:,.2f}, {len(portfolio)} positions")
+        for problem in bots.reconcile(ib, account, ledger):
+            log(f"WARNING: {problem}")
+        upsert_daily_csv(BOT["equity_log"], [today.isoformat(), f"{equity:.2f}", f"{book.cash:.2f}", len(portfolio)],
                          ["date", "equity", "cash", "positions"])
         save_state(state)
         log("=== done ===")

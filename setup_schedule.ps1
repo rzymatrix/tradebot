@@ -2,14 +2,16 @@
 #
 # PaperTrader          16:35 Kyiv (= 9:35 New York), then every 60 minutes until 22:35: Claude
 #                      analyses the market and rewrites watchlist.json (run_daily.ps1).
-# PaperTraderIntraday  every 5 minutes, 15:30-23:59 Kyiv: trader_ibkr.py places/manages paper
-#                      orders (run_intraday.ps1). It checks IBKR's own market hours itself, so the
+# PaperTraderIntraday  every 5 minutes, 15:30-23:59 Kyiv: trader_ibkr.py and intraday_momentum.py
+#                      place/manage paper orders for both bots, main and risky (run_intraday.ps1).
+#                      They check IBKR's own market hours themselves, so the
 #                      wide window covers the weeks when US/EU clocks change on different dates.
 #
 # For a few weeks in March and Oct/Nov the US and Europe change clocks on different dates;
 # adjust the PaperTrader time then if needed.
 # PaperTraderReport    23:10 Kyiv: end-of-day account report to Telegram (run_report.ps1).
-# Remove with: Unregister-ScheduledTask -TaskName PaperTrader,PaperTraderIntraday,PaperTraderReport -Confirm:$false
+# PaperTraderPreCheck  10 minutes before the US open: health check to Telegram (run_precheck.ps1).
+# Remove with: Unregister-ScheduledTask -TaskName PaperTrader,PaperTraderIntraday,PaperTraderReport,PaperTraderPreCheck -Confirm:$false
 
 $dir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $days = "Monday", "Tuesday", "Wednesday", "Thursday", "Friday"
@@ -46,5 +48,16 @@ $reportSettings = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTim
 Register-ScheduledTask -TaskName "PaperTraderReport" -Action (New-PsAction "run_report.ps1") `
     -Trigger $report -Settings $reportSettings -Force | Out-Null
 
-Get-ScheduledTask -TaskName PaperTrader, PaperTraderIntraday, PaperTraderReport | Format-Table TaskName, State
-"Created: PaperTrader (weekdays hourly 16:35-22:35), PaperTraderIntraday (weekdays every 5 min, 15:30-23:59) and PaperTraderReport (weekdays 23:10, Telegram)."
+# Pre-market check to Telegram, 10 minutes before the US open. Two triggers because the open is
+# 16:30 Kyiv most of the year but 15:30 for a few weeks around the clock changes; the script
+# itself only acts when the open is 5-15 minutes away.
+$preTriggers = @(
+    (New-ScheduledTaskTrigger -Weekly -DaysOfWeek $days -At "15:20"),
+    (New-ScheduledTaskTrigger -Weekly -DaysOfWeek $days -At "16:20")
+)
+$preSettings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 5) -MultipleInstances IgnoreNew
+Register-ScheduledTask -TaskName "PaperTraderPreCheck" -Action (New-PsAction "run_precheck.ps1") `
+    -Trigger $preTriggers -Settings $preSettings -Force | Out-Null
+
+Get-ScheduledTask -TaskName PaperTrader, PaperTraderIntraday, PaperTraderReport, PaperTraderPreCheck | Format-Table TaskName, State
+"Created: PaperTrader (weekdays hourly 16:35-22:35), PaperTraderIntraday (weekdays every 5 min, 15:30-23:59), PaperTraderReport (weekdays 23:10, Telegram) and PaperTraderPreCheck (10 min before the open, Telegram)."

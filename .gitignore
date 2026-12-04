@@ -8,9 +8,19 @@ watchlist.json
 trades_log.csv
 equity_log.csv
 *.log
+# second (risky) bot and the shared fills ledger
+watchlist_risky.json
+state_risky_swing.json
+state_risky_intraday.json
+trades_log_risky.csv
+equity_log_risky.csv
+fills_ledger.csv
+fills_ledger.tmp
+equity_log_before_split.csv
 
 # Local settings and secrets
 config.json
+config_risky.json
 .env
 .claude/settings.local.json
 

@@ -13,10 +13,14 @@ Follows Claude's latest (hourly) market check: no new buys unless today's watchl
 posture is not cash/defensive. Total holdings stay under its exposure ceiling. Exits always run.
 Positions opened by trader_ibkr.py (swing trades) are never touched.
 
+Two bots share the paper account (bots.py): --bot main (default) or --bot risky. Each bot sizes
+trades from its own $100,000 book, only sells its own shares, and never buys a stock the other bot
+holds or has orders in. The risky bot also buys on cash/defensive days.
+
 Usage:
-  python intraday_momentum.py            normal run
-  python intraday_momentum.py --dry-run  show what it would do, send nothing, write nothing
-Settings can be overridden in config.json (keys starting with "intraday_").
+  python intraday_momentum.py [--bot risky]            normal run
+  python intraday_momentum.py [--bot risky] --dry-run  show what it would do, send nothing, write nothing
+Settings can be overridden in config.json / config_risky.json (keys starting with "intraday_").
 """
 import argparse
 import datetime as dt
@@ -27,12 +31,22 @@ from zoneinfo import ZoneInfo
 
 from ib_async import IB, Stock, LimitOrder, MarketOrder, StopOrder
 
+import bots
 import trader_ibkr as base          # shared helpers: logging, CSV logs, paper-account constants
 from trader_ibkr import log, load_json, HERE
 
-CLIENT_ID = 8                       # different from trader_ibkr.py (7)
-REF = "pim-"                        # orderRef prefix for this bot's orders
+CLIENT_ID = 8                       # per bot (bots.py): main 8, risky 18
+REF = "pim-"                        # orderRef prefix for this bot's orders (risky: rim-)
 STATE = HERE / "state_intraday.json"
+BOT_NAME = "main"
+BOT = bots.BOTS["main"]
+
+
+def set_bot(name):
+    global BOT_NAME, BOT, CLIENT_ID, REF, STATE
+    BOT_NAME, BOT = name, bots.BOTS[name]
+    CLIENT_ID, REF, STATE = BOT["intraday_client"], BOT["intraday_ref"], HERE / BOT["intraday_state"]
+    base.set_bot(name)              # trade_log() writes this bot's trades log
 
 DEFAULTS = {
     "intraday_universe": [
@@ -52,7 +66,8 @@ DRY_RUN = False
 
 def load_cfg():
     cfg = dict(DEFAULTS)
-    path = HERE / "config.json"
+    cfg.update(BOT["intraday_overrides"])
+    path = HERE / BOT["config"]
     if path.exists():
         for k, v in json.loads(path.read_text(encoding="utf-8")).items():
             if k in cfg:
@@ -195,14 +210,18 @@ def main():
     global DRY_RUN
     ap = argparse.ArgumentParser(description="Paper-only intraday momentum trader")
     ap.add_argument("--dry-run", action="store_true", help="send no orders, write no files")
-    DRY_RUN = ap.parse_args().dry_run
+    ap.add_argument("--bot", choices=sorted(bots.BOTS), default="main", help="which bot's book to trade")
+    args = ap.parse_args()
+    DRY_RUN = args.dry_run
     base.DRY_RUN = DRY_RUN                         # trade_log() in trader_ibkr respects this
+    set_bot(args.bot)
     cfg = load_cfg()
 
     ib, account = connect()
     try:
         is_open, now, start, end = session_now(ib)
-        log(f"=== intraday_momentum.py {'(DRY RUN) ' if DRY_RUN else ''}- {account} - NY {now:%Y-%m-%d %H:%M} ===")
+        log(f"=== intraday_momentum.py {'(DRY RUN) ' if DRY_RUN else ''}- bot {BOT_NAME} - {account} - "
+            f"NY {now:%Y-%m-%d %H:%M} ===")
         if not is_open:
             log("Market closed. Nothing to do.")
             return
@@ -212,8 +231,10 @@ def main():
             state = {"date": today, "positions": {}}     # positions are always flat overnight
         mine = state["positions"]
 
-        held = {p.contract.symbol: p.position for p in ib.positions(account)
-                if p.contract.secType == "STK" and p.position}
+        # this bot's shares only (from its book), so it never sells the other bot's position
+        ledger = bots.sync_ledger(ib, DRY_RUN, log)
+        book = bots.Book(BOT_NAME, ledger)
+        held = book.positions()
         trades = our_open_trades(ib)
 
         # 1. cancel entry orders that did not fill since the last run
@@ -251,9 +272,9 @@ def main():
             save_state(state)
             return
 
-        swing = set((load_json(HERE / "state_ibkr.json", {}).get("trades") or {}).keys())
+        swing = set((load_json(HERE / BOT["swing_state"], {}).get("trades") or {}).keys())
         universe = list(dict.fromkeys([s.upper() for s in cfg["intraday_universe"]]))
-        wl = load_json(HERE / "watchlist.json", None) or {}
+        wl = load_json(HERE / BOT["watchlist"], None) or {}
         if wl.get("date") == today:
             universe += [str(c.get("symbol", "")).upper() for c in wl.get("candidates") or []
                          if c.get("symbol") and str(c.get("symbol")).upper() not in universe]
@@ -271,23 +292,31 @@ def main():
                 exit_position(sym, f"5m close {v['close']:.2f} below VWAP {v['vwap']:.2f} or EMA20 {v['ema']:.2f}")
 
         # 3. entries - only when Claude's latest market check allows buying
-        posture = str((wl.get("regime") or {}).get("posture", "")).lower()
-        if wl.get("date") != today:
+        wl_today = wl.get("date") == today
+        posture = str((wl.get("regime") or {}).get("posture", "")).lower() if wl_today else ""
+        if not wl_today and BOT["need_watchlist"]:
             log("No watchlist for today yet (Claude's market check), no new intraday buys.")
-        elif posture in ("cash", "defensive"):
+        elif posture in ("cash", "defensive") and not BOT["allow_cash_posture"]:
             log(f"Market check says '{posture}', no new intraday buys.")
         elif now < start + dt.timedelta(minutes=cfg["intraday_no_entry_first_min"]):
             log("Too soon after the open, no new buys yet.")
         elif now >= end - dt.timedelta(minutes=cfg["intraday_no_entry_last_min"]):
             log("Too close to the close, no new buys.")
         else:
-            summary = {v.tag: v.value for v in ib.accountSummary(account)}
-            equity = float(summary["NetLiquidation"])
-            ceiling_pct = (wl.get("regime") or {}).get("exposure_ceiling_pct")
+            prices = bots.account_prices(ib, account)
+            equity = book.equity(prices)
+            ceiling_pct = (wl.get("regime") or {}).get("exposure_ceiling_pct") if wl_today else None
             ceiling_pct = float(ceiling_pct) if isinstance(ceiling_pct, (int, float)) else 50.0
+            ceiling_pct = max(ceiling_pct, float(BOT["min_exposure_pct"]))
             budget = max(0.0, min(ceiling_pct, 100.0)) / 100 * equity
-            invested = sum(abs(float(i.marketValue)) for i in ib.portfolio(account) if i.position)
-            busy = set(held) | set(mine) | swing | {t.contract.symbol for t in trades}
+            invested = book.market_value(prices)
+            # also skip anything the other bot holds or has orders in (IBKR would merge the positions)
+            taken = {p.contract.symbol for p in ib.positions(account) if p.position} | \
+                    {t.contract.symbol for t in ib.openTrades() if not t.isDone()}
+            busy = set(held) | set(mine) | swing | {t.contract.symbol for t in trades} | taken
+            if posture in ("cash", "defensive"):
+                log(f"Market check says '{posture}', but the {BOT['label']} bot buys anyway "
+                    f"(up to {ceiling_pct:.0f}% of its book).")
             for sym in universe:
                 if sym in busy or sym not in bars:
                     continue
