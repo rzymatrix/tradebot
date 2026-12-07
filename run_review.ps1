@@ -1,9 +1,8 @@
 ﻿# run_review.ps1 - started by Windows Task Scheduler on weekdays at 23:25 Kyiv (after the report).
-# Claude reviews the whole trading day with the daily-review skill: trades, P&L, errors, alerts,
-# automatic fixes and the market analysis. It writes lessons\review-<date>.md, rewrites
-# lessons\LESSONS.md (which the hourly market analysis and later Claude sessions read), and a short
-# summary that is sent to Telegram. Read-only for trading: it can only write files in lessons\.
-
+# Claude studies every trade of the day (trade_postmortem.py), finds the mistakes and what worked,
+# and learns from them: trade journal, LESSONS.md, learned-* analysis skills (which the hourly
+# market analysis follows), review-<date>.md, and a "what I learned today" message sent to Telegram.
+# It cannot trade or change the bots' code; rule changes are proposals for you.
 $dir = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $dir
 $env:PYTHONIOENCODING = "utf-8"
@@ -18,8 +17,8 @@ if (-not (Test-Path "$dir\logs\intraday-$today.log")) {
     exit 0
 }
 
-claude -p "Use the daily-review skill to review today's trading day, $today. Write only the files in lessons\ that the skill lists." `
-    --allowedTools "Read,Glob,Grep,Skill,Write(lessons/**),Edit(lessons/**)" `
+claude -p "Use the daily-review skill to review today's trading day, $today, and learn from it. Write only the files the skill lists (all in lessons\, including your learned skills in lessons\skills)." `
+    --allowedTools "Read,Glob,Grep,Skill,Bash(python trade_postmortem.py:*),Edit(lessons/**)" `
     2>&1 | ForEach-Object { "$_" } | Out-File -Append -Encoding utf8 $log
 
 $summary = "$dir\lessons\telegram-$today.txt"

@@ -49,11 +49,18 @@ not counted in either book. The daily Telegram report shows both bots.
    today's buys/sells with P&L, open positions and the account's daily gain/loss to Telegram.
    Then upkeep: missing/disabled scheduled tasks are re-created/re-enabled, and logs and reports
    older than 30 days are deleted. (The hourly analysis also retries once if it fails.)
-4. **Nightly self-review (`run_review.ps1`, weekdays 23:25 Kyiv)** - Claude's `daily-review` skill
-   reviews the whole day (trades, P&L, errors, alerts, fixes, analysis), writes
-   `lessons/review-<date>.md`, rewrites `lessons/LESSONS.md` and sends a summary to Telegram.
-   The hourly analysis reads LESSONS.md (it can only make it more careful); rule changes it
-   suggests are proposals for you, never applied automatically.
+4. **Nightly learning review (`run_review.ps1`, weekdays 23:25 Kyiv)** - Claude's `daily-review`
+   skill studies every trade of the day with `trade_postmortem.py` (how far each trade went for and
+   against us, and what the stock did after the exit), finds the costliest mistakes and what worked,
+   and learns from them:
+   - adds each trade to `lessons/trade_journal.csv`, so patterns build up over the days,
+   - rewrites `lessons/LESSONS.md` and writes `lessons/review-<date>.md`,
+   - creates or improves analysis skills in `lessons/skills/learned-*/` (logged in
+     `lessons/changes.md`), which the hourly market analysis follows when it picks stocks,
+   - sends a "what I learned today" message to Telegram.
+   Learned skills only change how candidates are picked and ranked, inside the fixed limits.
+   Changes to the bots' code or numbers (exits, sizing, risk) are proposals for you, never applied
+   automatically.
 
 **IB Gateway login (IBC).** IBC 3.24.2 is in `ibc\` (not committed). It logs Gateway in to the paper
 account by itself, including the nightly restart and the weekly full login. To turn it on, put
@@ -76,7 +83,8 @@ runner finds none running. After that, don't start Gateway by hand.
 | `alerts.py` | Telegram alerts for problems found while the bots run |
 | `run_daily.ps1`, `run_intraday.ps1`, `run_report.ps1`, `run_precheck.ps1`, `run_review.ps1` | Scheduled runners |
 | `start_gateway.ps1` | Starts IB Gateway through IBC (paper only) |
-| `.claude/skills/daily-review` | Nightly review skill that writes `lessons/` |
+| `.claude/skills/daily-review` | Nightly learning review that writes `lessons/` and `learned-*` skills |
+| `trade_postmortem.py` | Read-only: what each trade did while open and after the exit (Yahoo prices) |
 | `setup_schedule.ps1` | Creates the Windows scheduled tasks |
 | `trader.py` | Older Alpaca paper version |
 

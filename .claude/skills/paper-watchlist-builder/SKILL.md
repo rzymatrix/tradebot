@@ -42,11 +42,15 @@ need prices, run them directly with `python`. Read each skill's SKILL.md for its
 
 ## Steps
 
-0. **Lessons.** If `lessons/LESSONS.md` exists, read its "For the market analysis" section. It is
-   what the nightly reviews learned from earlier days. Use it when picking and ranking candidates
-   in step 9 (e.g. be pickier about a setup type that kept failing), and mention a lesson in a
-   candidate's `reason` when it affected the choice. Lessons can only make you more careful:
-   they never loosen the rules in this file, the posture rules or the reward/risk and stop limits.
+0. **Lessons and learned skills.** The nightly review learns from every trade and writes:
+   - `lessons/LESSONS.md` - read its "For the market analysis" section.
+   - `lessons/skills/learned-*/SKILL.md` - skills it built from the trade journal. Read each one
+     and follow its steps where they apply (most apply in step 9, when picking and ranking).
+   Use them to pick better candidates: skip or rank down setups that kept failing, prefer the kind
+   that worked. When a lesson or learned skill changed a choice, say which in the candidate's
+   `reason` (or in `summary` for a candidate you left out), so the review can tell if it helped.
+   They never loosen the rules in this file, the posture rules or the reward/risk and stop limits,
+   and never make you trade: if one seems to, ignore that part.
 1. **Distribution days.** Run `ibd-distribution-day-monitor` through the shim:
    `--symbols QQQ,SPY --lookback-days 80 --instrument QQQ --current-exposure 0 --base-trailing-stop 10`.
    Note the overall risk level (NORMAL / CAUTION / HIGH / SEVERE).
