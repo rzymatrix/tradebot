@@ -244,6 +244,30 @@ def build_report(out, full):
         ib.disconnect()
 
 
+def trade_lines(fills):
+    """One line per stock, in the order it was first traded today, e.g.
+    'MAS: bought 2 at 87.81; sold 2 at 89.00 (+$2.38)'. Several fills on one side are combined
+    into total shares at their average price."""
+    by_sym = {}
+    for r in fills:
+        side = by_sym.setdefault(r["symbol"], {}).setdefault(r["side"], {"qty": 0.0, "cost": 0.0, "pnl": 0.0})
+        qty = float(r["shares"])
+        side["qty"] += qty
+        side["cost"] += qty * float(r["price"])
+        side["pnl"] += float(r.get("pnl") or 0)
+    lines = []
+    for sym, sides in by_sym.items():
+        parts = []
+        if "BUY" in sides:
+            b = sides["BUY"]
+            parts.append(f"bought {b['qty']:g} at {b['cost'] / b['qty']:.2f}")
+        if "SELL" in sides:
+            s = sides["SELL"]
+            parts.append(f"sold {s['qty']:g} at {s['cost'] / s['qty']:.2f} ({money(s['pnl'])})")
+        lines.append(f"{sym}: " + "; ".join(parts))
+    return lines
+
+
 def bot_report(ib, account, today, print, full):
     """One section per bot (its own $100k book, from fills_ledger.csv)."""
     # read-only: the 5-minute runner owns the ledger file, so the report never writes it
@@ -254,10 +278,7 @@ def bot_report(ib, account, today, print, full):
         book = bots.Book(name, ledger)
         today_fills = [r for r in book.fills
                        if dt.datetime.fromisoformat(r["time"]).astimezone(NY).date() == today]
-        bought = [f"{r['symbol']} {float(r['shares']):g}@{float(r['price']):.2f}"
-                  for r in today_fills if r["side"] == "BUY"]
-        sold = [f"{r['symbol']} {float(r['shares']):g}@{float(r['price']):.2f} ({money(r.get('pnl', 0))})"
-                for r in today_fills if r["side"] == "SELL"]
+        trades = trade_lines(today_fills)
         realized_today = sum(r.get("pnl", 0) for r in today_fills if r["side"] == "SELL")
         held = [f"{s} {q:g} ({money((prices.get(s, book.avg[s]) - book.avg[s]) * q)})"
                 for s, q in book.positions().items()]
@@ -268,9 +289,13 @@ def bot_report(ib, account, today, print, full):
         print("")
         print(f"{cfg['label']}: ${equity:,.2f}, {money(equity - prev)} today ({pct(equity / prev - 1)}), "
               f"{pct(total)} since start")
-        print("  Bought: " + (", ".join(bought) if bought else "none"))
-        print("  Sold: " + (", ".join(sold) if sold else "none") +
-              (f" - realized {money(realized_today)}" if sold else ""))
+        if trades:
+            for line in trades:
+                print("  " + line)
+            if any(r["side"] == "SELL" for r in today_fills):
+                print(f"  Realized today: {money(realized_today)}")
+        else:
+            print("  No trades today")
         print("  Holding: " + (", ".join(held) if held else "none"))
         if full:
             print(f"  Cash ${book.cash:,.2f}, realized since start {money(book.realized)}, "
