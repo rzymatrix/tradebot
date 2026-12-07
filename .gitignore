@@ -31,3 +31,4 @@ ibgateway/
 __pycache__/
 *.pyc
 .venv/
+alerts_state.json

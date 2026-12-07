@@ -44,11 +44,20 @@ function Invoke-Limited($script, $bot) {
 $bots = "main", "risky"
 if ([math]::Floor((Get-Date).Minute / 5) % 2 -eq 1) { $bots = "risky", "main" }
 
+$runText = @()
 foreach ($bot in $bots) {
     foreach ($script in "trader_ibkr.py", "intraday_momentum.py") {
         $out = Invoke-Limited $script $bot
         if (($out -join "`n") -match "Market closed\. Nothing to do\.") { continue }
-        "===== $(Get-Date) $script --bot $bot =====" | Out-File -Append -Encoding utf8 $log
-        $out | Out-File -Append -Encoding utf8 $log
+        $section = @("===== $(Get-Date) $script --bot $bot =====") + $out
+        $section | Out-File -Append -Encoding utf8 $log
+        $runText += $section
     }
 }
+
+# Telegram alert if this run shows a problem (alerts.py decides; it stays quiet outside market hours)
+$runFile = Join-Path ([System.IO.Path]::GetTempPath()) "tradebot-run.txt"
+$runText | Out-File -Encoding utf8 $runFile
+$alert = python "$dir\alerts.py" --run intraday --file $runFile 2>&1 | ForEach-Object { "$_" }
+if ($alert) { @("===== $(Get-Date) alerts.py =====") + $alert | Out-File -Append -Encoding utf8 $log }
+Remove-Item $runFile -Force -ErrorAction SilentlyContinue

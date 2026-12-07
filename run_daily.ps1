@@ -28,9 +28,16 @@ if ($LASTEXITCODE -ne 0) {
 # Step 1 - Claude: analysis only. It may run Python scripts and read/write files,
 # but is not given curl, so it cannot reach the broker.
 "--- Step 1: Claude builds watchlist ---" | Out-File -Append -Encoding utf8 $log
-claude -p "Use the paper-watchlist-builder skill to write today's watchlist.json and watchlist_risky.json in this folder. Do not place any orders." `
+$claudeOut = claude -p "Use the paper-watchlist-builder skill to write today's watchlist.json and watchlist_risky.json in this folder. Do not place any orders." `
     --allowedTools "Read,Write,Edit,Glob,Grep,Skill,Bash(python:*),Bash(py:*),Bash(ls:*),Bash(mkdir:*),Bash(cat:*)" `
-    2>&1 | ForEach-Object { "$_" } | Out-File -Append -Encoding utf8 $log
+    2>&1 | ForEach-Object { "$_" }
+$claudeOut | Out-File -Append -Encoding utf8 $log
+
+# Telegram alert if either watchlist wasn't updated today (and "fixed" once it is again)
+$outFile = Join-Path ([System.IO.Path]::GetTempPath()) "tradebot-analysis.txt"
+$claudeOut | Out-File -Encoding utf8 $outFile
+python "$dir\alerts.py" --run analysis --file $outFile 2>&1 | ForEach-Object { "$_" } | Out-File -Append -Encoding utf8 $log
+Remove-Item $outFile -Force -ErrorAction SilentlyContinue
 
 # Step 2 - trading is done by run_intraday.ps1 (scheduled every 5 minutes), which picks up
 # the new watchlist.json on its next run. Not run here, so two traders never overlap.
