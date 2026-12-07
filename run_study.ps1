@@ -4,7 +4,8 @@
 #
 # Scheduled by setup_schedule.ps1:
 #   PaperTraderStudy          01:45 Kyiv Tue-Sat (after each trading day), 60 minutes
-#   PaperTraderStudyWeekend   10:00 Kyiv Sat and Sun, 180 minutes
+#   PaperTraderStudyWeekend   03:00 Kyiv Sat and Sun, 180 minutes (waits if Saturday's 1-hour
+#                             session is still running)
 # If Claude finishes early it is started again with the time left, so the whole time is used.
 
 param([int]$Minutes = 60)
@@ -17,10 +18,11 @@ New-Item -ItemType Directory -Force "$dir\logs", "$dir\lessons\study", "$dir\les
 $log = "$dir\logs\study-$(Get-Date -Format yyyy-MM-dd).log"
 "===== $(Get-Date) study session, $Minutes minutes =====" | Out-File -Append -Encoding utf8 $log
 
-# don't overlap the nightly improvement run (both write lessons\); wait up to 30 minutes for it
-for ($i = 0; $i -lt 30; $i++) {
+# don't overlap the nightly review, the improvement run or another study session (all write
+# lessons\); wait up to 60 minutes for them
+for ($i = 0; $i -lt 60; $i++) {
     $busy = Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" |
-        Where-Object { $_.CommandLine -match 'run_(improve|review)\.ps1' }
+        Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -match 'run_(improve|review|study)\.ps1' }
     if (-not $busy) { break }
     Start-Sleep 60
 }

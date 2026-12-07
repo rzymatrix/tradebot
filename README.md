@@ -85,7 +85,7 @@ not counted in either book. The daily Telegram report shows both bots.
    distorted; the backtest is the honest measure.
 
 6. **Study sessions (`run_study.ps1`)** - 1 hour at 01:45 Kyiv after each trading day
-   (`PaperTraderStudy`) and 3 hours on Saturday and Sunday at 10:00 (`PaperTraderStudyWeekend`).
+   (`PaperTraderStudy`) and 3 hours on Saturday and Sunday at 03:00 Kyiv (`PaperTraderStudyWeekend`).
    Claude's `study-hour` skill works through `lessons/research_queue.md`: it writes research scripts in
    `research/`, runs them only through `study_tools.py` (which refuses imports, file writes, processes
    or IBKR access, and restores any protected file a script changes), reads research on the web, and
