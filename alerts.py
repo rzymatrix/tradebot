@@ -91,13 +91,39 @@ def analysis_problems(text, today):
             date = None
         if date != today.isoformat():
             stale.append(f"{name} ({date or 'missing'})")
-    if not stale:
+    failed = next((l.strip().split(": ", 1)[1] for l in text.splitlines()
+                   if l.strip().startswith("ANALYSIS-FAILED:")), None)
+    if not stale and not failed:
         return {}
-    last = next((l.strip() for l in reversed(text.splitlines()) if l.strip()), "")
-    msg = "The market analysis didn't update " + ", ".join(stale) + "."
+    lines = [l.strip() for l in text.splitlines()
+             if l.strip() and not l.strip().startswith(("ANALYSIS-FAILED:", "AUTO-FIXED:"))]
+    last = lines[-1] if lines else ""
+    msg = failed or "The market analysis didn't update " + ", ".join(stale) + "."
     if last:
         msg += f" Claude's last output: {last[:200]}"
     return {"analysis": (msg, 1)}
+
+
+def watchlist_age_problem(now):
+    """Checked by every 5-minute run: the hourly analysis must refresh the watchlists. Catches an
+    analysis that hangs or never runs (on 07 Dec 20:35 it hung and Windows killed it silently)."""
+    import pandas_market_calendars as mcal
+    day = now.astimezone(NY).date()
+    sched = mcal.get_calendar("NYSE").schedule(start_date=day, end_date=day)
+    if sched.empty:
+        return {}
+    opened = sched.iloc[0]["market_open"].to_pydatetime()
+    if now < opened + dt.timedelta(minutes=80):    # first analysis runs ~5 min after the open
+        return {}
+    paths = [HERE / "watchlist.json", HERE / "watchlist_risky.json"]
+    newest = max((p.stat().st_mtime for p in paths if p.exists()), default=0)
+    age = now - dt.datetime.fromtimestamp(newest, dt.timezone.utc)
+    if age <= dt.timedelta(minutes=135):
+        return {}
+    hours = age.total_seconds() / 3600
+    when = "never" if not newest else f"{hours:.1f} hours ago"
+    return {"analysis-stale": (f"The hourly market analysis last updated the watchlists {when}. "
+                               "Is the PaperTrader task running?", 1)}
 
 
 def market_session(now):
@@ -186,6 +212,7 @@ def main():
         text = ""
     if args.run == "intraday":
         found = find_problems(text)
+        found.update(watchlist_age_problem(now))
     else:
         found = analysis_problems(text, now.astimezone(NY).date())
 

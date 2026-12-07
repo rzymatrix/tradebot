@@ -30,10 +30,23 @@ if ($LASTEXITCODE -ne 0) {
 # Step 1 - Claude: analysis only. It may run Python scripts and read/write files,
 # but is not given curl, so it cannot reach the broker.
 "--- Step 1: Claude builds watchlist ---" | Out-File -Append -Encoding utf8 $log
-function Invoke-Analysis {
-    claude -p "Use the paper-watchlist-builder skill to write today's watchlist.json and watchlist_risky.json in this folder. Do not place any orders." `
-        --allowedTools "Read,Write,Edit,Glob,Grep,Skill,Bash(python:*),Bash(py:*),Bash(ls:*),Bash(mkdir:*),Bash(cat:*)" `
-        2>&1 | ForEach-Object { "$_" }
+function Invoke-Analysis($minutes) {
+    # Runs Claude with its own time limit, so a hung analysis (07 Dec 20:35 hung until Windows
+    # killed the whole task) is stopped in time for the retry and the Telegram alert below.
+    $out = Join-Path ([System.IO.Path]::GetTempPath()) "tradebot-claude.out"
+    $err = Join-Path ([System.IO.Path]::GetTempPath()) "tradebot-claude.err"
+    $claudeArgs = '-p "Use the paper-watchlist-builder skill to write today''s watchlist.json and watchlist_risky.json in this folder. Do not place any orders." ' +
+            '--allowedTools "Read,Write,Edit,Glob,Grep,Skill,Bash(python:*),Bash(py:*),Bash(ls:*),Bash(mkdir:*),Bash(cat:*)"'
+    $p = Start-Process -FilePath (Get-Command claude).Source -ArgumentList $claudeArgs -WorkingDirectory $dir `
+        -NoNewWindow -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+    $done = $p.WaitForExit([int]($minutes * 60000))
+    if (-not $done) { taskkill /T /F /PID $p.Id 2>&1 | Out-Null; $p.WaitForExit(5000) | Out-Null }
+    $lines = @()
+    foreach ($f in $out, $err) {
+        if (Test-Path $f) { $lines += Get-Content $f -Encoding UTF8; Remove-Item $f -Force -ErrorAction SilentlyContinue }
+    }
+    if (-not $done) { $lines += "The analysis was still running after $minutes minutes (stuck?), so it was stopped." }
+    return , $lines
 }
 function Test-Written($since) {     # both watchlists rewritten by this run?
     foreach ($f in "watchlist.json", "watchlist_risky.json") {
@@ -42,17 +55,20 @@ function Test-Written($since) {     # both watchlists rewritten by this run?
     return $true
 }
 $start = Get-Date
-$claudeOut = Invoke-Analysis
+$claudeOut = Invoke-Analysis 25     # a normal analysis takes 5-10 minutes
 $claudeOut | Out-File -Append -Encoding utf8 $log
 # Automatic fix: if the analysis didn't write both watchlists (Claude error, usage limit, ...),
 # wait a minute and try once more instead of leaving the bots on the old list for an hour.
 if (-not (Test-Written $start)) {
     "--- The analysis didn't update both watchlists; retrying once in 60 seconds ---" | Out-File -Append -Encoding utf8 $log
     Start-Sleep 60
-    $claudeOut = Invoke-Analysis
+    $left = [math]::Max(5, 52 - ((Get-Date) - $start).TotalMinutes)   # stay inside the task's 55 minutes
+    $claudeOut = Invoke-Analysis $left
     $claudeOut | Out-File -Append -Encoding utf8 $log
     if (Test-Written $start) {
         $claudeOut = @($claudeOut) + "AUTO-FIXED: the market analysis failed once and worked on the retry."
+    } else {
+        $claudeOut = @($claudeOut) + "ANALYSIS-FAILED: the hourly market analysis failed twice; the bots keep using the previous watchlists."
     }
 }
 
