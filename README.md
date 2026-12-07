@@ -58,6 +58,16 @@ not counted in either book. The daily Telegram report shows both bots.
    - creates or improves analysis skills in `lessons/skills/learned-*/` (logged in
      `lessons/changes.md`), which the hourly market analysis follows when it picks stocks,
    - sends a "what I learned today" message to Telegram.
+
+   Before Claude starts, two read-only scripts study the whole market (results in `lessons/market/`):
+   - `market_study.py` - all ~500 S&P 500 stocks (Yahoo daily prices, 2 years): the day's biggest
+     movers and what they looked like before the move, market conditions every day (trend, breadth,
+     new highs/lows, VIX, leading sector), and a scorecard of common setups (5/10-day return vs SPY
+     overall, lately, and in markets like today's).
+   - `insider_buys.py` - open-market purchases by company insiders from SEC Form 4 filings
+     (EDGAR, free), and which stocks have clusters of insider buying.
+
+   The review learns from both, and the hourly analysis uses them when it ranks candidates.
    Learned skills only change how candidates are picked and ranked, inside the fixed limits.
    Changes to the bots' code or numbers (exits, sizing, risk) are proposals for you, never applied
    automatically.
@@ -73,6 +83,15 @@ not counted in either book. The daily Telegram report shows both bots.
    tag `baseline-2026-12-07`; plain copies in `versions/`).
    Note: the IBKR paper account fills with 15-minute-delayed prices, so intraday paper P&L is
    distorted; the backtest is the honest measure.
+
+6. **Study sessions (`run_study.ps1`)** - 1 hour at 01:45 Kyiv after each trading day
+   (`PaperTraderStudy`) and 3 hours on Saturday and Sunday at 10:00 (`PaperTraderStudyWeekend`).
+   Claude's `study-hour` skill works through `lessons/research_queue.md`: it writes research scripts in
+   `research/`, runs them only through `study_tools.py` (which refuses imports, file writes, processes
+   or IBKR access, and restores any protected file a script changes), reads research on the web, and
+   turns findings that hold in both halves of the history into lessons and learned skills. Notes go
+   to `lessons/research/`; a summary goes to Telegram. If Claude finishes early it is restarted with
+   the time left, so the whole session is used.
 
 **IB Gateway login (IBC).** IBC 3.24.2 is in `ibc\` (not committed). It logs Gateway in to the paper
 account by itself, including the nightly restart and the weekly full login. To turn it on, put
@@ -98,6 +117,8 @@ runner finds none running. After that, don't start Gateway by hand.
 | `.claude/skills/daily-review` | Nightly learning review that writes `lessons/` and `learned-*` skills |
 | `strategy_intraday.py` | The intraday buy/sell rules (the only file the nightly improvement changes) |
 | `backtest.py`, `improve_gate.py` | Backtest of those rules, and the gate that keeps or undoes changes |
+| `study_tools.py`, `research_lib.py` | The study sessions' sandbox: checks and runs research scripts; read-only data helpers |
+| `market_study.py`, `insider_buys.py` | Read-only nightly market study (S&P 500 movers, conditions, setup scorecard) and SEC insider purchases |
 | `trade_postmortem.py` | Read-only: what each trade did while open and after the exit (Yahoo prices) |
 | `setup_schedule.ps1` | Creates the Windows scheduled tasks |
 | `trader.py` | Older Alpaca paper version |

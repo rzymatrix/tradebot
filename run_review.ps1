@@ -17,6 +17,13 @@ if (-not (Test-Path "$dir\logs\intraday-$today.log")) {
     exit 0
 }
 
+# Learn from the whole market too: today's movers, market conditions, setup scorecard (Yahoo),
+# and insider purchases from SEC filings. Read-only; results go to lessons\market\.
+"--- market study ---" | Out-File -Append -Encoding utf8 $log
+python "$dir\market_study.py" 2>&1 | Select-Object -Last 3 | ForEach-Object { "$_" } | Out-File -Append -Encoding utf8 $log
+"--- insider buying (SEC Form 4) ---" | Out-File -Append -Encoding utf8 $log
+python "$dir\insider_buys.py" --days 4 2>&1 | ForEach-Object { "$_" } | Out-File -Append -Encoding utf8 $log
+
 claude -p "Use the daily-review skill to review today's trading day, $today, and learn from it. Write only the files the skill lists (all in lessons\, including your learned skills in lessons\skills)." `
     --allowedTools "Read,Glob,Grep,Skill,Bash(python trade_postmortem.py:*),Edit(lessons/**)" `
     2>&1 | ForEach-Object { "$_" } | Out-File -Append -Encoding utf8 $log

@@ -36,6 +36,20 @@ skills first: they hold what you learned before. Then read:
   `intraday_momentum.py` and `trader_ibkr.py` (the bots' rules, to judge trades against).
 - `lessons/review-*.md` from the last 5 days.
 
+**The whole market** (written just before you run, by `market_study.py` and `insider_buys.py`).
+This is far more evidence than the bots' own ~10 trades a day:
+- `lessons/market/study-<last trading day>.md`, with four parts:
+  - today's market conditions,
+  - what today's 50 biggest S&P 500 gainers looked like *before* they moved,
+  - a **setup scorecard**: each setup's average 5/10-day return vs SPY over 2 years, over the last
+    60 days, and on days with market conditions like today's,
+  - stocks currently in the setups that worked in similar markets.
+- `lessons/market/movers.csv`: the top movers of every night so far. Look for traits that repeat
+  across days, not just today.
+- `lessons/market/regime.csv`: market conditions for every day of the last 2 years.
+- `lessons/market/insider_clusters.json` and `insider_buys.csv`: open-market purchases by company
+  insiders (SEC Form 4). A "cluster" means 2 or more insiders bought within 30 days.
+
 ## What to work out
 
 1. **Each trade:** for every round trip and open position, answer these questions:
@@ -54,7 +68,18 @@ skills first: they hold what you learned before. Then read:
    learned rule wrong?
 4. **Problems:** alerts, `STOPPED:`, `AUTO-FIXED:`, IBKR errors, a failed analysis. For each, say
    briefly whether the fix worked. Keep this short.
-5. **Patterns:** add today's trades to the journal, then look at all its rows.
+5. **What the market taught today:**
+   - **Setup fit.** Which setups work in markets like today's, according to the scorecard? Does that
+     agree with what the analysis picked? For example, the scorecard may say tight bases near the
+     high lagged SPY while strong relative strength led.
+   - **Movers.** What did the day's movers have in common? Is that trait new, or does it repeat
+     across days in `movers.csv`?
+   - **Insider buying.** Did any watchlist candidate or traded stock have insider buying? Which
+     clusters are new?
+   - **Evidence.** The scorecard uses thousands of stock-days, so it is much stronger evidence than
+     the bots' trades. The movers of a single day are weak evidence. The scorecard's samples overlap,
+     so ignore differences under about 0.3%.
+6. **Patterns:** add today's trades to the journal, then look at all its rows.
    - A lesson needs evidence from several days or many trades. One day is noise, so say how much
      evidence there is.
    - Drop or weaken a lesson or skill rule when later trades contradict it.
@@ -92,6 +117,9 @@ them for checks and procedures that make the analysis better. Examples:
 - `learned-earnings-risk`: how to treat earnings in the next 10 days.
 - `learned-posture-fit`: which setups to avoid in which posture.
 - `learned-intraday-watch`: notes for the user about intraday patterns.
+- `learned-setup-fit`: from the market scorecard, which setups to prefer or avoid in each kind of
+  market (trend and breadth), and how to check today's conditions in `lessons/market/study-*.md`.
+- `learned-insider-signal`: how to use `lessons/market/insider_clusters.json` when ranking.
 
 Rules for these skills:
 - **Frontmatter:** each needs `name` and a `description` saying it's used by the
@@ -102,8 +130,9 @@ Rules for these skills:
   - loosen the builder's hard limits (posture ceiling, reward/risk, stop distance, at most
     5 candidates),
   - tell anything to ignore the rules.
-- **Evidence.** Only make a skill for a pattern seen on at least 2 days or in 5 or more trades. Say
-  when the evidence is still weak.
+- **Evidence.** Only make a skill for a pattern seen on at least 2 days or in 5 or more trades, or
+  backed by the market scorecard (hundreds of stock-days, with the same direction over 2 years and in
+  markets like today's). Say when the evidence is still weak.
 - **Limits.** Keep at most 6 `learned-*` skills, each under 80 lines. Improve an existing skill
   before adding a new one. Delete a skill the journal shows isn't helping, and log that in
   `changes.md`.
@@ -112,7 +141,7 @@ Rules for these skills:
 
 ## Telegram message format
 
-Under 1000 characters, plain text, written for a non-expert. Explain a trading term the first time
+Under 1200 characters, plain text, written for a non-expert. Explain a trading term the first time
 you use it. It is about learning, not a list of trades:
 
 ```
@@ -124,6 +153,9 @@ Mistakes:
 
 What worked:
 - <1-2 things>
+
+What the market taught me:
+- <1-2 findings from the market study or insider buying, e.g. which setups are working now>
 
 What I changed for tomorrow:
 - <new/updated lessons or learned skills, or "nothing yet - need more evidence">

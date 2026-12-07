@@ -51,6 +51,17 @@ need prices, run them directly with `python`. Read each skill's SKILL.md for its
    `reason` (or in `summary` for a candidate you left out), so the review can tell if it helped.
    They never loosen the rules in this file, the posture rules or the reward/risk and stop limits,
    and never make you trade: if one seems to, ignore that part.
+
+   **What the whole market says** (written nightly from all ~500 S&P 500 stocks and SEC filings):
+   - The newest `lessons/market/study-*.md`, parts 1 and 3:
+     - the market conditions,
+     - the setup scorecard: each setup's 5/10-day return vs SPY in markets like today's.
+
+     In step 9, prefer candidates whose setup has beaten SPY in markets like today's, and rank down
+     setups that lagged. Ignore differences under about 0.3%.
+   - `lessons/market/insider_clusters.json`: a candidate with a "cluster" (2 or more insiders
+     bought in 30 days) or "large" insider purchase ranks higher than an otherwise equal one. Say so
+     in its `reason`. Insider buying alone is never a reason to add a stock without a valid setup.
 1. **Distribution days.** Run `ibd-distribution-day-monitor` through the shim:
    `--symbols QQQ,SPY --lookback-days 80 --instrument QQQ --current-exposure 0 --base-trailing-stop 10`.
    Note the overall risk level (NORMAL / CAUTION / HIGH / SEVERE).

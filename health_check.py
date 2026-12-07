@@ -33,7 +33,8 @@ CLIENT_ID = 11                     # 7 trader, 8 intraday, 9 report, 10 --check-
 KYIV = ZoneInfo("Europe/Kyiv")
 HERE = Path(__file__).resolve().parent
 TASKS = ["PaperTrader", "PaperTraderIntraday", "PaperTraderReport", "PaperTraderPreCheck",
-         "PaperTraderReview", "PaperTraderGateway", "PaperTraderImprove"]
+         "PaperTraderReview", "PaperTraderGateway", "PaperTraderImprove",
+         "PaperTraderStudy", "PaperTraderStudyWeekend"]
 
 
 def nyse_open_today(now):
