@@ -32,7 +32,8 @@ HOST, PORT = "127.0.0.1", 4002
 CLIENT_ID = 11                     # 7 trader, 8 intraday, 9 report, 10 --check-open
 KYIV = ZoneInfo("Europe/Kyiv")
 HERE = Path(__file__).resolve().parent
-TASKS = ["PaperTrader", "PaperTraderIntraday", "PaperTraderReport"]
+TASKS = ["PaperTrader", "PaperTraderIntraday", "PaperTraderReport", "PaperTraderPreCheck",
+         "PaperTraderReview", "PaperTraderGateway"]
 
 
 def nyse_open_today(now):
@@ -88,7 +89,7 @@ def check_gateway(problems, info):
         ib.disconnect()
 
 
-def check_tasks(problems):
+def check_tasks(problems, fixed):
     cmd = ("Get-ScheduledTask -TaskName " + ",".join(TASKS) +
            " -ErrorAction SilentlyContinue | ForEach-Object { \"$($_.TaskName)=$($_.State)\" }")
     try:
@@ -98,11 +99,32 @@ def check_tasks(problems):
         problems.append(f"Could not read the Windows scheduled tasks ({e}).")
         return
     states = dict(line.strip().split("=", 1) for line in out.splitlines() if "=" in line)
+    missing = [t for t in TASKS if t not in states]
+    disabled = [t for t in TASKS if states.get(t) == "Disabled"]
+    # Automatic fix: re-create missing tasks and re-enable disabled ones
+    if missing:
+        subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+                        str(HERE / "setup_schedule.ps1"), "-Only", ",".join(missing)],
+                       capture_output=True, text=True, timeout=120)
+    if disabled:
+        subprocess.run(["powershell", "-NoProfile", "-Command",
+                        "Enable-ScheduledTask -TaskName " + ",".join(disabled)],
+                       capture_output=True, text=True, timeout=60)
+    if missing or disabled:
+        out = subprocess.run(["powershell", "-NoProfile", "-Command", cmd],
+                             capture_output=True, text=True, timeout=60).stdout
+        states = dict(line.strip().split("=", 1) for line in out.splitlines() if "=" in line)
     for t in TASKS:
         if t not in states:
-            problems.append(f"Scheduled task {t} is missing. Run setup_schedule.ps1 again.")
+            problems.append(f"Scheduled task {t} is missing and re-creating it failed. "
+                            "Run setup_schedule.ps1 as yourself.")
         elif states[t] == "Disabled":
-            problems.append(f"Scheduled task {t} is disabled. Enable it in Task Scheduler.")
+            problems.append(f"Scheduled task {t} is disabled and re-enabling it failed. "
+                            "Enable it in Task Scheduler.")
+        elif t in missing:
+            fixed.append(f"Scheduled task {t} was missing, so it was re-created.")
+        elif t in disabled:
+            fixed.append(f"Scheduled task {t} was disabled, so it was re-enabled.")
 
 
 def check_tools(problems):
@@ -130,7 +152,20 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--force", action="store_true", help="run now, whatever the time")
     ap.add_argument("--no-send", action="store_true", help="print only, no Telegram")
+    ap.add_argument("--tasks-only", action="store_true",
+                    help="only check/repair the scheduled tasks; Telegram only if something was wrong")
     args = ap.parse_args()
+
+    if args.tasks_only:
+        problems, fixed = [], []
+        check_tasks(problems, fixed)
+        text = "\n".join(["\U0001f527 Tradebot fixed a problem by itself:"] + [f"- {m}" for m in fixed] if fixed else [])
+        if problems:
+            text += ("\n\n" if text else "") + "⚠️ Tradebot problem:\n" + "\n".join(f"- {m}" for m in problems)
+        print(text or "Scheduled tasks OK.")
+        if text and not args.no_send:
+            telegram_send(text)
+        return 1 if problems else 0
 
     now = dt.datetime.now(KYIV)
     opens = nyse_open_today(now)
@@ -143,12 +178,14 @@ def main():
             print(f"Open is {minutes:.0f} minutes away, not 5-15. Nothing to do now.")
             return 0
 
-    problems, info = [], []
+    problems, info, fixed = [], [], []
     check_gateway(problems, info)
-    check_tasks(problems)
+    check_tasks(problems, fixed)
     check_tools(problems)
     check_prices(problems)
 
+    if fixed:
+        info = ["Fixed by itself: " + "; ".join(fixed)] + info
     when = now.strftime("%a %d %b %H:%M")
     open_txt = f" Market opens at {opens.astimezone(KYIV):%H:%M}." if opens else ""
     if problems:

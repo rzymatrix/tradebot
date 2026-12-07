@@ -56,13 +56,14 @@ def find_problems(text):
             else:
                 problems["gateway"] = (
                     "IB Gateway isn't reachable on port 4002. Is it open and logged in to the "
-                    "paper account?", 1)
+                    "paper account?", 2)
         if "not paper accounts" in body:
             problems["notpaper"] = ("IB Gateway is logged in to a non-paper account. The bots "
                                     "refuse to trade until it's the paper account.", 1)
         for line in lines:
             if line.startswith("STOPPED:"):
-                problems[f"stuck:{label}"] = (line[len("STOPPED: "):], 1)
+                # each stop is reported as fixed automatically; a problem only if it keeps happening
+                problems[f"stuck:{label}"] = (f"{label} got stuck 3 runs in a row.", 3)
             w = re.search(r"WARNING:?\s*-?\s*(.*)", line)
             if w:
                 problems[f"warn:{label}:{w.group(1)[:60]}"] = (f"{label}: {w.group(1)}", 2)
@@ -150,9 +151,11 @@ def update(state, run, found, now):
     return new, still, fixed
 
 
-def compose(new, still, fixed, now):
+def compose(new, still, fixed, now, auto=()):
     stamp = now.astimezone(KYIV).strftime("%H:%M")
     parts = []
+    if auto:
+        parts.append(f"\U0001f527 Tradebot fixed a problem by itself ({stamp}):\n" + "\n".join(f"- {m}" for m in auto))
     if new:
         parts.append(f"⚠️ Tradebot problem ({stamp}):\n" + "\n".join(f"- {m}" for m in new))
     if still:
@@ -188,7 +191,9 @@ def main():
 
     state = load_state()
     new, still, fixed = update(state, args.run, found, now)
-    message = compose(new, still, fixed, now)
+    auto = [l.strip().split(": ", 1)[1] for l in text.splitlines()
+            if l.strip().startswith(("AUTO-FIXED:", "STOPPED:"))]
+    message = compose(new, still, fixed, now, auto)
     if message:
         if args.dry_run:
             print(message)

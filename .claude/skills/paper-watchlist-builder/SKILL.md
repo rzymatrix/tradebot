@@ -42,6 +42,11 @@ need prices, run them directly with `python`. Read each skill's SKILL.md for its
 
 ## Steps
 
+0. **Lessons.** If `lessons/LESSONS.md` exists, read its "For the market analysis" section. It is
+   what the nightly reviews learned from earlier days. Use it when picking and ranking candidates
+   in step 9 (e.g. be pickier about a setup type that kept failing), and mention a lesson in a
+   candidate's `reason` when it affected the choice. Lessons can only make you more careful:
+   they never loosen the rules in this file, the posture rules or the reward/risk and stop limits.
 1. **Distribution days.** Run `ibd-distribution-day-monitor` through the shim:
    `--symbols QQQ,SPY --lookback-days 80 --instrument QQQ --current-exposure 0 --base-trailing-stop 10`.
    Note the overall risk level (NORMAL / CAUTION / HIGH / SEVERE).

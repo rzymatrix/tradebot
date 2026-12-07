@@ -1,4 +1,4 @@
-# run_daily.ps1 - started by Windows Task Scheduler every weekday at 16:35 Kyiv time,
+﻿# run_daily.ps1 - started by Windows Task Scheduler every weekday at 16:35 Kyiv time,
 # then every 60 minutes until 22:35. Each run rewrites watchlist.json.
 # Step 1: Claude builds today's watchlist with the trading skills (analysis only).
 # Step 2: trader_ibkr.py places/manages paper orders with fixed rules via IB Gateway.
@@ -8,6 +8,8 @@ $trader = "trader_ibkr.py"   # use "trader.py" to go back to Alpaca
 
 $dir = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $dir
+$env:PYTHONIOENCODING = "utf-8"
+[Console]::OutputEncoding = [Text.Encoding]::UTF8     # read UTF-8 output (emoji, Cyrillic) correctly
 New-Item -ItemType Directory -Force "$dir\logs" | Out-Null
 $log = "$dir\logs\$(Get-Date -Format yyyy-MM-dd).log"
 
@@ -28,10 +30,31 @@ if ($LASTEXITCODE -ne 0) {
 # Step 1 - Claude: analysis only. It may run Python scripts and read/write files,
 # but is not given curl, so it cannot reach the broker.
 "--- Step 1: Claude builds watchlist ---" | Out-File -Append -Encoding utf8 $log
-$claudeOut = claude -p "Use the paper-watchlist-builder skill to write today's watchlist.json and watchlist_risky.json in this folder. Do not place any orders." `
-    --allowedTools "Read,Write,Edit,Glob,Grep,Skill,Bash(python:*),Bash(py:*),Bash(ls:*),Bash(mkdir:*),Bash(cat:*)" `
-    2>&1 | ForEach-Object { "$_" }
+function Invoke-Analysis {
+    claude -p "Use the paper-watchlist-builder skill to write today's watchlist.json and watchlist_risky.json in this folder. Do not place any orders." `
+        --allowedTools "Read,Write,Edit,Glob,Grep,Skill,Bash(python:*),Bash(py:*),Bash(ls:*),Bash(mkdir:*),Bash(cat:*)" `
+        2>&1 | ForEach-Object { "$_" }
+}
+function Test-Written($since) {     # both watchlists rewritten by this run?
+    foreach ($f in "watchlist.json", "watchlist_risky.json") {
+        if (-not (Test-Path "$dir\$f") -or (Get-Item "$dir\$f").LastWriteTime -lt $since) { return $false }
+    }
+    return $true
+}
+$start = Get-Date
+$claudeOut = Invoke-Analysis
 $claudeOut | Out-File -Append -Encoding utf8 $log
+# Automatic fix: if the analysis didn't write both watchlists (Claude error, usage limit, ...),
+# wait a minute and try once more instead of leaving the bots on the old list for an hour.
+if (-not (Test-Written $start)) {
+    "--- The analysis didn't update both watchlists; retrying once in 60 seconds ---" | Out-File -Append -Encoding utf8 $log
+    Start-Sleep 60
+    $claudeOut = Invoke-Analysis
+    $claudeOut | Out-File -Append -Encoding utf8 $log
+    if (Test-Written $start) {
+        $claudeOut = @($claudeOut) + "AUTO-FIXED: the market analysis failed once and worked on the retry."
+    }
+}
 
 # Telegram alert if either watchlist wasn't updated today (and "fixed" once it is again)
 $outFile = Join-Path ([System.IO.Path]::GetTempPath()) "tradebot-analysis.txt"

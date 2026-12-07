@@ -1,4 +1,4 @@
-# run_intraday.ps1 - started by Windows Task Scheduler every 5 minutes on weekdays.
+﻿# run_intraday.ps1 - started by Windows Task Scheduler every 5 minutes on weekdays.
 # Two bots share the paper account, each with its own $100,000 book (bots.py):
 #   main   careful rules,  watchlist.json
 #   risky  looser rules,   watchlist_risky.json
@@ -11,13 +11,17 @@
 # drops) is stopped, so it can't keep its client id busy and block every later run.
 # Paper account only. When the market is closed every script exits quietly and nothing is written.
 
-param([int]$limitSec = 50)    # 4 scripts x 50 s stays inside the task's 4-minute limit
+param(
+    [int]$limitSec = 50,    # 4 scripts x 50 s stays inside the task's 4-minute limit
+    [int]$staleMin = 3      # a bot script older than this when a run starts is left over and stuck
+)
 
 $dir = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $dir
 New-Item -ItemType Directory -Force "$dir\logs" | Out-Null
 $log = "$dir\logs\intraday-$(Get-Date -Format yyyy-MM-dd).log"
 $env:PYTHONIOENCODING = "utf-8"
+[Console]::OutputEncoding = [Text.Encoding]::UTF8     # read python's UTF-8 output correctly
 
 function Invoke-Limited($script, $bot) {
     $tmp = [System.IO.Path]::GetTempPath()
@@ -37,14 +41,49 @@ function Invoke-Limited($script, $bot) {
             Remove-Item $f -Force -ErrorAction SilentlyContinue
         }
     }
-    if ($timedOut) { $out += "STOPPED: $script --bot $bot was still running after $limitSec seconds (stuck?), so it was stopped." }
+    if ($timedOut) { $out += "STOPPED: $script --bot $bot was stuck for $limitSec seconds, so it was stopped (the next run starts fresh)." }
     return , $out
 }
+
+# Automatic fix: a bot script left over from an earlier run (e.g. after its runner was killed)
+# still holds its IBKR client id and blocks every later run. Stop any that is older than 3 minutes.
+$runText = @()
+$stale = Get-CimInstance Win32_Process -Filter "Name like 'python%'" | Where-Object {
+    $_.CommandLine -match [regex]::Escape($dir) + '\\(trader_ibkr|intraday_momentum)\.py' -and
+    $_.CreationDate -lt (Get-Date).AddMinutes(-$staleMin)
+}
+$staleIds = @($stale | ForEach-Object { $_.ProcessId })
+foreach ($p in $stale | Where-Object { $staleIds -notcontains $_.ParentProcessId }) {   # the launcher takes its child with it
+    $what = ($p.CommandLine -replace '^.*\\(\w+\.py)', '$1' -replace '"', '').Trim()
+    taskkill /T /F /PID $p.ProcessId 2>&1 | Out-Null
+    $runText += "AUTO-FIXED: stopped a stuck $what left over since $($p.CreationDate.ToString('HH:mm'))."
+}
+
+# Automatic fix: extra IB Gateway windows (e.g. left by a nightly auto-restart that never logged in)
+# waste memory and can confuse a restart. If one Gateway is serving the API port, close every
+# other Gateway older than 10 minutes. With no Gateway on the port nothing is closed, so a login
+# or restart in progress is never interrupted.
+$apiPid = (Get-NetTCPConnection -LocalPort 4002 -State Listen -ErrorAction SilentlyContinue |
+    Select-Object -First 1).OwningProcess
+if ($apiPid) {
+    $extra = Get-CimInstance Win32_Process -Filter "Name='ibgateway.exe'" | Where-Object {
+        $_.ProcessId -ne $apiPid -and $_.CreationDate -lt (Get-Date).AddMinutes(-10)
+    }
+    foreach ($g in $extra) {
+        taskkill /T /F /PID $g.ProcessId 2>&1 | Out-Null
+        $runText += "AUTO-FIXED: closed an extra IB Gateway window that wasn't serving the bots (opened $($g.CreationDate.ToString('dd MMM HH:mm', [Globalization.CultureInfo]::InvariantCulture)))."
+    }
+}
+# Automatic fix: no IB Gateway running at all -> start it through IBC (if you gave IBC the login)
+if (-not (Get-Process ibgateway -ErrorAction SilentlyContinue)) {
+    $msg = & "$dir\start_gateway.ps1"
+    if ($LASTEXITCODE -eq 0) { $runText += "AUTO-FIXED: $msg" }
+}
+if ($runText) { @("===== $(Get-Date) cleanup =====") + $runText | Out-File -Append -Encoding utf8 $log }
 
 $bots = "main", "risky"
 if ([math]::Floor((Get-Date).Minute / 5) % 2 -eq 1) { $bots = "risky", "main" }
 
-$runText = @()
 foreach ($bot in $bots) {
     foreach ($script in "trader_ibkr.py", "intraday_momentum.py") {
         $out = Invoke-Limited $script $bot

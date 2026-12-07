@@ -343,8 +343,17 @@ def main():
                     child = StopOrder("SELL", qty, stop, account=account, tif="DAY",
                                       orderRef=f"{REF}{today}-{sym}-stop", parentId=parent.orderId,
                                       transmit=True)
-                    ib.placeOrder(contract, parent)
+                    entry_trade = ib.placeOrder(contract, parent)
                     ib.placeOrder(contract, child)
+                    # wait for IBKR to accept it: disconnecting straight away lost orders on 07 Dec
+                    for _ in range(10):
+                        ib.sleep(0.5)
+                        if entry_trade.orderStatus.status in ("PreSubmitted", "Submitted", "Filled"):
+                            break
+                    status = entry_trade.orderStatus.status or "no answer"
+                    log(f"{sym}: order status {status}")
+                    if status not in ("PreSubmitted", "Submitted", "Filled"):
+                        log(f"WARNING: {sym} intraday buy was not accepted by IBKR (status {status})")
                 mine[sym] = {"entry": lim, "stop": stop, "qty": qty, "time": now.strftime("%H:%M")}
                 base.trade_log("intraday_buy", sym, qty, lim, stop, "", f"momentum 5m {v['bar_time']}")
                 busy.add(sym)

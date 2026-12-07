@@ -1,9 +1,11 @@
-# run_precheck.ps1 - started by Windows Task Scheduler on weekdays at 15:20 and 16:20 Kyiv.
+﻿# run_precheck.ps1 - started by Windows Task Scheduler on weekdays at 15:20 and 16:20 Kyiv.
 # health_check.py only acts when the US open is 5-15 minutes away, then sends a Telegram
 # message: "everything is working" or a list of what is wrong. Read-only, places no orders.
 
 $dir = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $dir
+$env:PYTHONIOENCODING = "utf-8"
+[Console]::OutputEncoding = [Text.Encoding]::UTF8     # read UTF-8 output (emoji, Cyrillic) correctly
 New-Item -ItemType Directory -Force "$dir\logs" | Out-Null
 $log = "$dir\logs\precheck-$(Get-Date -Format yyyy-MM-dd).log"
 

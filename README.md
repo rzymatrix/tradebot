@@ -38,12 +38,28 @@ not counted in either book. The daily Telegram report shows both bots.
 0. **Pre-market check (`run_precheck.ps1`, 10 minutes before the US open)** - `health_check.py` checks
    IB Gateway (logged in to a paper account), the scheduled tasks, the claude CLI, the FMP key and
    Yahoo prices, then sends "everything is working" or a list of what is wrong to Telegram.
-   - Each script gets at most 50 seconds; a stuck one is stopped.
+   - Automatic fixes before/while each run (Telegram says when it fixed something by itself):
+     a script gets at most 50 seconds; a bot script left over from an earlier run (which would
+     block its IBKR client id) is stopped; extra IB Gateway windows that aren't serving the API
+     are closed; and if no Gateway is running it is started through IBC (`start_gateway.ps1`).
    - `alerts.py` - problem alerts to Telegram during market hours: IB Gateway unreachable, a stuck
      or crashed script, IBKR errors, books that don't match IBKR, or the market analysis not updating
      the watchlists. One message when a problem starts, a reminder every hour, and "fixed" when it ends.
 3. **End-of-day report (`run_report.ps1`, weekdays 23:10 Kyiv)** - `daily_report.py --telegram` sends
    today's buys/sells with P&L, open positions and the account's daily gain/loss to Telegram.
+   Then upkeep: missing/disabled scheduled tasks are re-created/re-enabled, and logs and reports
+   older than 30 days are deleted. (The hourly analysis also retries once if it fails.)
+4. **Nightly self-review (`run_review.ps1`, weekdays 23:25 Kyiv)** - Claude's `daily-review` skill
+   reviews the whole day (trades, P&L, errors, alerts, fixes, analysis), writes
+   `lessons/review-<date>.md`, rewrites `lessons/LESSONS.md` and sends a summary to Telegram.
+   The hourly analysis reads LESSONS.md (it can only make it more careful); rule changes it
+   suggests are proposals for you, never applied automatically.
+
+**IB Gateway login (IBC).** IBC 3.24.2 is in `ibc\` (not committed). It logs Gateway in to the paper
+account by itself, including the nightly restart and the weekly full login. To turn it on, put
+your paper username and password in `ibc\config.ini` (`IbLoginId=`, `IbPassword=`) yourself.
+Then Gateway starts when you sign in to Windows (task `PaperTraderGateway`) and whenever the 5-minute
+runner finds none running. After that, don't start Gateway by hand.
 
 ## Files
 
@@ -58,7 +74,9 @@ not counted in either book. The daily Telegram report shows both bots.
 | `daily_report.py` | Read-only end-of-day report (fills, P&L, balance), sent to Telegram |
 | `health_check.py` | Read-only pre-market health check, sent to Telegram |
 | `alerts.py` | Telegram alerts for problems found while the bots run |
-| `run_daily.ps1`, `run_intraday.ps1`, `run_report.ps1`, `run_precheck.ps1` | Scheduled runners |
+| `run_daily.ps1`, `run_intraday.ps1`, `run_report.ps1`, `run_precheck.ps1`, `run_review.ps1` | Scheduled runners |
+| `start_gateway.ps1` | Starts IB Gateway through IBC (paper only) |
+| `.claude/skills/daily-review` | Nightly review skill that writes `lessons/` |
 | `setup_schedule.ps1` | Creates the Windows scheduled tasks |
 | `trader.py` | Older Alpaca paper version |
 

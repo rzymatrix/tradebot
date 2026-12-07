@@ -32,3 +32,5 @@ __pycache__/
 *.pyc
 .venv/
 alerts_state.json
+ibc/
+lessons/

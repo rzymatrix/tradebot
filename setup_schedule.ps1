@@ -1,4 +1,4 @@
-# setup_schedule.ps1 - run once to create both weekday scheduled tasks.
+﻿# setup_schedule.ps1 - run once to create both weekday scheduled tasks.
 #
 # PaperTrader          16:35 Kyiv (= 9:35 New York), then every 60 minutes until 22:35: Claude
 #                      analyses the market and rewrites watchlist.json (run_daily.ps1).
@@ -11,9 +11,15 @@
 # adjust the PaperTrader time then if needed.
 # PaperTraderReport    23:10 Kyiv: end-of-day account report to Telegram (run_report.ps1).
 # PaperTraderPreCheck  10 minutes before the US open: health check to Telegram (run_precheck.ps1).
-# Remove with: Unregister-ScheduledTask -TaskName PaperTrader,PaperTraderIntraday,PaperTraderReport,PaperTraderPreCheck -Confirm:$false
+# PaperTraderReview   23:25 Kyiv: Claude reviews the day and updates lessons\LESSONS.md (run_review.ps1).
+# PaperTraderGateway  at Windows sign-in: starts IB Gateway through IBC (start_gateway.ps1).
+# Remove with: Unregister-ScheduledTask -TaskName PaperTrader,PaperTraderIntraday,PaperTraderReport,PaperTraderPreCheck,PaperTraderReview,PaperTraderGateway -Confirm:$false
+
+param([string[]]$Only)     # e.g. -Only PaperTraderReport re-creates just that task (used by the self-repair)
 
 $dir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$Only = @($Only | ForEach-Object { $_ -split "," } | Where-Object { $_ })
+function Want($name) { -not $Only -or $Only -contains $name }
 $days = "Monday", "Tuesday", "Wednesday", "Thursday", "Friday"
 
 function New-PsAction($file) {
@@ -29,8 +35,8 @@ $dailyRep = New-ScheduledTaskTrigger -Once -At "16:35" `
 $daily.Repetition = $dailyRep.Repetition
 $dailySettings = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 55) `
     -MultipleInstances IgnoreNew
-Register-ScheduledTask -TaskName "PaperTrader" -Action (New-PsAction "run_daily.ps1") `
-    -Trigger $daily -Settings $dailySettings -Force | Out-Null
+if (Want "PaperTrader") { Register-ScheduledTask -TaskName "PaperTrader" -Action (New-PsAction "run_daily.ps1") `
+    -Trigger $daily -Settings $dailySettings -Force | Out-Null }
 
 # Every 5 minutes during the US session (window is wider than needed on purpose)
 $intra = New-ScheduledTaskTrigger -Weekly -DaysOfWeek $days -At "15:30"
@@ -39,14 +45,14 @@ $rep = New-ScheduledTaskTrigger -Once -At "15:30" `
 $intra.Repetition = $rep.Repetition
 $intraSettings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 4) `
     -MultipleInstances IgnoreNew
-Register-ScheduledTask -TaskName "PaperTraderIntraday" -Action (New-PsAction "run_intraday.ps1") `
-    -Trigger $intra -Settings $intraSettings -Force | Out-Null
+if (Want "PaperTraderIntraday") { Register-ScheduledTask -TaskName "PaperTraderIntraday" -Action (New-PsAction "run_intraday.ps1") `
+    -Trigger $intra -Settings $intraSettings -Force | Out-Null }
 
 # End-of-day report to Telegram, 10 minutes after the US close
 $report = New-ScheduledTaskTrigger -Weekly -DaysOfWeek $days -At "23:10"
 $reportSettings = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 5)
-Register-ScheduledTask -TaskName "PaperTraderReport" -Action (New-PsAction "run_report.ps1") `
-    -Trigger $report -Settings $reportSettings -Force | Out-Null
+if (Want "PaperTraderReport") { Register-ScheduledTask -TaskName "PaperTraderReport" -Action (New-PsAction "run_report.ps1") `
+    -Trigger $report -Settings $reportSettings -Force | Out-Null }
 
 # Pre-market check to Telegram, 10 minutes before the US open. Two triggers because the open is
 # 16:30 Kyiv most of the year but 15:30 for a few weeks around the clock changes; the script
@@ -56,8 +62,20 @@ $preTriggers = @(
     (New-ScheduledTaskTrigger -Weekly -DaysOfWeek $days -At "16:20")
 )
 $preSettings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 5) -MultipleInstances IgnoreNew
-Register-ScheduledTask -TaskName "PaperTraderPreCheck" -Action (New-PsAction "run_precheck.ps1") `
-    -Trigger $preTriggers -Settings $preSettings -Force | Out-Null
+if (Want "PaperTraderPreCheck") { Register-ScheduledTask -TaskName "PaperTraderPreCheck" -Action (New-PsAction "run_precheck.ps1") `
+    -Trigger $preTriggers -Settings $preSettings -Force | Out-Null }
 
-Get-ScheduledTask -TaskName PaperTrader, PaperTraderIntraday, PaperTraderReport, PaperTraderPreCheck | Format-Table TaskName, State
-"Created: PaperTrader (weekdays hourly 16:35-22:35), PaperTraderIntraday (weekdays every 5 min, 15:30-23:59), PaperTraderReport (weekdays 23:10, Telegram) and PaperTraderPreCheck (10 min before the open, Telegram)."
+# Nightly self-review: Claude reviews the day and updates lessons\LESSONS.md, summary to Telegram
+$review = New-ScheduledTaskTrigger -Weekly -DaysOfWeek $days -At "23:25"
+$reviewSettings = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 30) -MultipleInstances IgnoreNew
+if (Want "PaperTraderReview") { Register-ScheduledTask -TaskName "PaperTraderReview" -Action (New-PsAction "run_review.ps1") `
+    -Trigger $review -Settings $reviewSettings -Force | Out-Null }
+
+# Start IB Gateway through IBC when you sign in to Windows (does nothing until IBC has your login)
+$logon = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
+$gwSettings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 5) -MultipleInstances IgnoreNew
+if (Want "PaperTraderGateway") { Register-ScheduledTask -TaskName "PaperTraderGateway" -Action (New-PsAction "start_gateway.ps1") `
+    -Trigger $logon -Settings $gwSettings -Force | Out-Null }
+
+Get-ScheduledTask -TaskName PaperTrader, PaperTraderIntraday, PaperTraderReport, PaperTraderPreCheck, PaperTraderReview, PaperTraderGateway | Format-Table TaskName, State
+"Created: PaperTrader (weekdays hourly 16:35-22:35), PaperTraderIntraday (weekdays every 5 min, 15:30-23:59), PaperTraderReport (weekdays 23:10, Telegram) PaperTraderPreCheck (10 min before the open, Telegram), PaperTraderReview (weekdays 23:25) and PaperTraderGateway (at sign-in)."
