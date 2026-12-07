@@ -20,7 +20,7 @@ the paper account is set to $200,000):
 IBKR sees one account, so each bot's money is rebuilt from IBKR's own fills: every run copies new
 executions into `fills_ledger.csv`, and each fill belongs to the bot whose tag is on the order.
 The bots never hold the same stock at once (IBKR would merge the positions). Account interest is
-not counted in either book. The daily Telegram report shows both bots and who is ahead.
+not counted in either book. The daily Telegram report shows both bots.
 
 ## How it works
 

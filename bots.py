@@ -23,7 +23,7 @@ UNSET = 1e300                      # IBKR's "no value"
 
 BOTS = {
     "main": {
-        "label": "Main (careful)",
+        "label": "Main",
         "capital": 100_000.0,
         "swing_ref": "pst-", "intraday_ref": "pim-",
         "swing_client": 7, "intraday_client": 8,

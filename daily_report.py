@@ -245,11 +245,10 @@ def build_report(out, full):
 
 
 def bot_report(ib, account, today, print, full):
-    """One section per bot (its own $100k book, from fills_ledger.csv) and a head-to-head line."""
+    """One section per bot (its own $100k book, from fills_ledger.csv)."""
     # read-only: the 5-minute runner owns the ledger file, so the report never writes it
     ledger = bots.sync_ledger(ib, dry_run=True, log=lambda m: None)
     prices = bots.account_prices(ib, account)
-    results = {}
     print(f"Tradebot {today:%a %d %b}")
     for name, cfg in bots.BOTS.items():
         book = bots.Book(name, ledger)
@@ -265,7 +264,6 @@ def bot_report(ib, account, today, print, full):
         equity = book.equity(prices)
         prev = bot_prev_equity(name, today)
         total = equity / book.capital - 1
-        results[name] = total
 
         print("")
         print(f"{cfg['label']}: ${equity:,.2f}, {money(equity - prev)} today ({pct(equity / prev - 1)}), "
@@ -279,18 +277,9 @@ def bot_report(ib, account, today, print, full):
                   f"open {money(book.unrealized(prices))}, commissions ${book.commissions:,.2f}")
 
     print("")
-    (a, ra), (b, rb) = results.items()
-    if abs(ra - rb) < 0.00005:
-        print(f"Head to head: level ({pct(ra)} each)")
-    else:
-        lead, lag = (a, b) if ra > rb else (b, a)
-        print(f"Head to head: {bots.BOTS[lead]['label']} leads by {abs(ra - rb) * 100:.2f} points "
-              f"({pct(results[lead])} vs {pct(results[lag])})")
-
     summary = {v.tag: v.value for v in ib.accountSummary(account) if v.tag == "NetLiquidation"}
     if "NetLiquidation" in summary:
-        print(f"Whole paper account: ${float(summary['NetLiquidation']):,.2f} (includes interest, "
-              "which neither bot counts)")
+        print(f"Whole paper account: ${float(summary['NetLiquidation']):,.2f}")
     problems = bots.reconcile(ib, account, ledger)
     if problems:
         print("WARNING - books don't match IBKR: " + "; ".join(problems))
