@@ -61,7 +61,7 @@ def git(*args, check=True):
     r = subprocess.run([exe, *args], cwd=HERE, capture_output=True, text=True, encoding="utf-8")
     if check and r.returncode != 0:
         raise RuntimeError(f"git {' '.join(args)}: {r.stderr.strip()}")
-    return r.stdout.strip()
+    return r.stdout.rstrip()      # keep leading spaces: git status lines start with one
 
 
 def today():
@@ -397,7 +397,7 @@ def cmd_finish(n):
                      f"(first half {s1['live']['pnl']:+.0f} -> {s1['new']['pnl']:+.0f}, "
                      f"second half {s2['live']['pnl']:+.0f} -> {s2['new']['pnl']:+.0f}).")
     if not kept:
-        lines.append(f"No rule change tonight ({n['evals']} ideas tested, none passed the safety gate).")
+        lines.append(f"No rule change tonight (evaluations: {n['evals']}; none passed the safety gate).")
     for h in rej:
         lines.append(f"Tried and rejected: {h['summary']}")
     lines.append("Undo the last change: tell Claude \"undo the last auto change\".")
