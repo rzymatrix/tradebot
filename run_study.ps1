@@ -4,7 +4,7 @@
 #
 # Scheduled by setup_schedule.ps1:
 #   PaperTraderStudy          01:45 Kyiv Tue-Sat (after each trading day), 60 minutes
-#   PaperTraderStudyWeekend   03:00 Kyiv Sat and Sun, 180 minutes (waits if Saturday's 1-hour
+#   PaperTraderStudyWeekend   06:00 Kyiv Sat and Sun, 180 minutes (waits if Saturday's 1-hour
 #                             session is still running)
 # If Claude finishes early it is started again with the time left, so the whole time is used.
 

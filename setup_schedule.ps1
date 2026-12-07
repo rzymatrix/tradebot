@@ -14,7 +14,7 @@
 # PaperTraderReview   23:25 Kyiv: Claude reviews the day and updates lessons\LESSONS.md (run_review.ps1).
 # PaperTraderImprove  00:05 Kyiv Tue-Sat: Claude tries to improve the intraday rules, gated by a backtest (run_improve.ps1).
 # PaperTraderStudy    01:45 Kyiv Tue-Sat: 1-hour study session (run_study.ps1 -Minutes 60).
-# PaperTraderStudyWeekend 03:00 Kyiv Sat and Sun: 3-hour study session (run_study.ps1 -Minutes 180).
+# PaperTraderStudyWeekend 06:00 Kyiv Sat and Sun: 3-hour study session (run_study.ps1 -Minutes 180).
 # PaperTraderGateway  at Windows sign-in: starts IB Gateway through IBC (start_gateway.ps1).
 # Remove with: Unregister-ScheduledTask -TaskName PaperTrader,PaperTraderIntraday,PaperTraderReport,PaperTraderPreCheck,PaperTraderReview,PaperTraderGateway,PaperTraderImprove,PaperTraderStudy,PaperTraderStudyWeekend -Confirm:$false
 
@@ -89,7 +89,7 @@ $study = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Tuesday, Wednesday, Thursd
 $studySettings = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 110) -MultipleInstances IgnoreNew
 if (Want "PaperTraderStudy") { Register-ScheduledTask -TaskName "PaperTraderStudy" -Action (New-StudyAction 60) `
     -Trigger $study -Settings $studySettings -Force | Out-Null }
-$studyWe = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Saturday, Sunday -At "03:00"
+$studyWe = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Saturday, Sunday -At "06:00"
 $studyWeSettings = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 230) -MultipleInstances IgnoreNew
 if (Want "PaperTraderStudyWeekend") { Register-ScheduledTask -TaskName "PaperTraderStudyWeekend" -Action (New-StudyAction 180) `
     -Trigger $studyWe -Settings $studyWeSettings -Force | Out-Null }
@@ -101,4 +101,4 @@ if (Want "PaperTraderGateway") { Register-ScheduledTask -TaskName "PaperTraderGa
     -Trigger $logon -Settings $gwSettings -Force | Out-Null }
 
 Get-ScheduledTask -TaskName PaperTrader, PaperTraderIntraday, PaperTraderReport, PaperTraderPreCheck, PaperTraderReview, PaperTraderGateway, PaperTraderImprove, PaperTraderStudy, PaperTraderStudyWeekend | Format-Table TaskName, State
-"Created: PaperTrader (weekdays hourly 16:35-22:35), PaperTraderIntraday (weekdays every 5 min, 15:30-23:59), PaperTraderReport (weekdays 23:10, Telegram) PaperTraderPreCheck (10 min before the open, Telegram), PaperTraderReview (weekdays 23:25), PaperTraderImprove (00:05 Tue-Sat), PaperTraderStudy (01:45 Tue-Sat, 1 h), PaperTraderStudyWeekend (Sat/Sun 03:00, 3 h) and PaperTraderGateway (at sign-in)."
+"Created: PaperTrader (weekdays hourly 16:35-22:35), PaperTraderIntraday (weekdays every 5 min, 15:30-23:59), PaperTraderReport (weekdays 23:10, Telegram) PaperTraderPreCheck (10 min before the open, Telegram), PaperTraderReview (weekdays 23:25), PaperTraderImprove (00:05 Tue-Sat), PaperTraderStudy (01:45 Tue-Sat, 1 h), PaperTraderStudyWeekend (Sat/Sun 06:00, 3 h) and PaperTraderGateway (at sign-in)."
