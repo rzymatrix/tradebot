@@ -75,10 +75,8 @@ if ($apiPid) {
     }
 }
 # Automatic fix: no IB Gateway running at all -> start it through IBC (if you gave IBC the login)
-if (-not (Get-Process ibgateway -ErrorAction SilentlyContinue)) {
-    $msg = & "$dir\start_gateway.ps1"
-    if ($LASTEXITCODE -eq 0) { $runText += "AUTO-FIXED: $msg" }
-}
+$msg = & "$dir\start_gateway.ps1"      # does nothing if Gateway is running (by hand or through IBC)
+if ($LASTEXITCODE -eq 0) { $runText += "AUTO-FIXED: $msg" }
 if ($runText) { @("===== $(Get-Date) cleanup =====") + $runText | Out-File -Append -Encoding utf8 $log }
 
 $bots = "main", "risky"

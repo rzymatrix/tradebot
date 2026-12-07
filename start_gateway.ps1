@@ -11,7 +11,14 @@
 $dir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $ibc = "$dir\ibc"
 
-if (Get-Process ibgateway -ErrorAction SilentlyContinue) {
+function Test-GatewayRunning {
+    # Gateway started by hand runs as ibgateway.exe; started through IBC it runs as java.exe
+    if (Get-NetTCPConnection -LocalPort 4002 -State Listen -ErrorAction SilentlyContinue) { return $true }
+    $procs = Get-CimInstance Win32_Process -Filter "Name='ibgateway.exe' or Name='java.exe' or Name='javaw.exe'"
+    return [bool]($procs | Where-Object { $_.Name -eq 'ibgateway.exe' -or $_.CommandLine -match 'ibgateway|ibcalpha' })
+}
+
+if (Test-GatewayRunning) {
     "IB Gateway is already running."
     exit 1
 }
