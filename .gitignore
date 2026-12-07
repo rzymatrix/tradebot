@@ -34,3 +34,5 @@ __pycache__/
 alerts_state.json
 ibc/
 lessons/
+backtest_data/
+versions/

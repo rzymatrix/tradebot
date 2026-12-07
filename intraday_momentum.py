@@ -32,7 +32,8 @@ from zoneinfo import ZoneInfo
 from ib_async import IB, Stock, LimitOrder, MarketOrder, StopOrder
 
 import bots
-import trader_ibkr as base          # shared helpers: logging, CSV logs, paper-account constants
+import strategy_intraday as strategy   # buy/sell rules, shared with backtest.py
+import trader_ibkr as base         # shared helpers: logging, CSV logs, paper-account constants
 from trader_ibkr import log, load_json, HERE
 
 CLIENT_ID = 8                       # per bot (bots.py): main 8, risky 18
@@ -161,48 +162,20 @@ def five_minute_bars(symbols):
 
 
 def indicators(bars):
-    """Signal values from the last two completed bars, or None if there is not enough data."""
-    today = bars.index[-1].date()
-    day = bars[bars.index.date == today]
-    if len(day) < 3 or len(bars) < 25:
+    """Signal values for the last completed bar (rules in strategy_intraday.py), or None."""
+    if len(bars) < 2:
         return None
-    typical = (day["High"] + day["Low"] + day["Close"]) / 3
-    cum_v = day["Volume"].cumsum()
-    if cum_v.iloc[-1] <= 0:
+    try:
+        f = strategy.indicator_frame(bars)
+        return strategy.row_values(f.iloc[-1], bars.index[-1])
+    except Exception as e:                     # a broken rule must not stop the exits below
+        log(f"WARNING: strategy_intraday indicators failed: {e}")
         return None
-    vwap = (typical * day["Volume"]).cumsum() / cum_v
-    ema = bars["Close"].ewm(span=20, adjust=False).mean()
-    prev_close = bars["Close"].shift(1)
-    tr = (bars["High"] - bars["Low"]).combine((bars["High"] - prev_close).abs(), max) \
-        .combine((bars["Low"] - prev_close).abs(), max)
-    atr = tr.rolling(14).mean()
-    avg_vol = bars["Volume"].iloc[-21:-1].mean()
-    v = {
-        "close": float(bars["Close"].iloc[-1]),
-        "prev_close": float(bars["Close"].iloc[-2]),
-        "vwap": float(vwap.iloc[-1]),
-        "prev_vwap": float(vwap.iloc[-2]),
-        "ema": float(ema.iloc[-1]),
-        "prev_ema": float(ema.iloc[-2]),
-        "atr": float(atr.iloc[-1]),
-        "volume": float(bars["Volume"].iloc[-1]),
-        "avg_volume": float(avg_vol),
-        "bar_time": bars.index[-1].strftime("%H:%M"),
-    }
-    if any(math.isnan(x) for x in v.values() if isinstance(x, float)):
-        return None
-    return v
 
 
-def is_buy(v, cfg):
-    above_now = v["close"] > v["vwap"] and v["close"] > v["ema"]
-    above_before = v["prev_close"] > v["prev_vwap"] and v["prev_close"] > v["prev_ema"]
-    vol_ok = v["avg_volume"] > 0 and v["volume"] >= cfg["intraday_volume_mult"] * v["avg_volume"]
-    return above_now and not above_before and vol_ok
-
-
-def is_sell(v):
-    return v["close"] < v["vwap"] or v["close"] < v["ema"]
+def safe_stop(price, stop):
+    """Hard limit, whatever the strategy says: the stop is 0.2%-5% below the entry."""
+    return round(min(max(stop, price * 0.95), price * 0.998), 2)
 
 
 # ---------------------------------------------------------------- main
@@ -288,8 +261,17 @@ def main():
             if v is None:
                 log(f"{sym}: no fresh 5-minute data, keeping position (stop is in place)")
                 continue
-            if is_sell(v):
-                exit_position(sym, f"5m close {v['close']:.2f} below VWAP {v['vwap']:.2f} or EMA20 {v['ema']:.2f}")
+            pos = mine[sym]
+            try:
+                if pos.get("last_bar") != v["bar_time"]:     # once per new bar, as in the backtest
+                    strategy.on_bar(pos, v, cfg)
+                    pos["last_bar"] = v["bar_time"]
+                sell, why = strategy.is_sell(v, pos, cfg)
+            except Exception as e:                           # broken rule: fall back to the stop order
+                log(f"WARNING: strategy_intraday exit rule failed for {sym}: {e}")
+                continue
+            if sell:
+                exit_position(sym, why)
 
         # 3. entries - only when Claude's latest market check allows buying
         wl_today = wl.get("date") == today
@@ -321,15 +303,19 @@ def main():
                 if sym in busy or sym not in bars:
                     continue
                 v = indicators(bars[sym])
-                if v is None or not is_buy(v, cfg):
+                try:
+                    if v is None or not strategy.is_buy(v, cfg):
+                        continue
+                    price = v["close"]
+                    lim = min(strategy.entry_limit(v, cfg), round(price * 1.01, 2))   # never chase >1%
+                    stop = safe_stop(price, strategy.stop_price(v, cfg))
+                except Exception as e:
+                    log(f"WARNING: strategy_intraday entry rule failed for {sym}: {e}")
                     continue
-                price = v["close"]
-                stop = round(price - cfg["intraday_stop_atr"] * v["atr"], 2)
                 qty = math.floor(min(equity * cfg["intraday_position_pct"], budget - invested) / price)
                 if qty < 1 or stop <= 0 or stop >= price:
                     log(f"{sym}: buy signal but no room under the {ceiling_pct:.0f}% exposure ceiling")
                     continue
-                lim = round(price * 1.003, 2)
                 contract = Stock(sym, "SMART", "USD")
                 if not ib.qualifyContracts(contract):
                     continue

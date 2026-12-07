@@ -62,6 +62,18 @@ not counted in either book. The daily Telegram report shows both bots.
    Changes to the bots' code or numbers (exits, sizing, risk) are proposals for you, never applied
    automatically.
 
+5. **Nightly self-improvement (`run_improve.ps1`, 00:05 Kyiv after each trading day)** - Claude's
+   `nightly-improve` skill tries one improvement to the intraday rules in `strategy_intraday.py`
+   (shared by the live bot and `backtest.py`) and backtests it on the cached 5-minute prices
+   (`backtest_data/`, growing every night). `improve_gate.py` keeps the change (git commit, tag
+   `auto-<date>`, not pushed) only if main+risky P&L beats the live rules on both halves of the
+   history, with enough trades and no deeper drawdown, and it undoes a kept change that does worse
+   on the days after it. Result to Telegram. Size, exposure, paper checks and hours can't be changed
+   by it. `python improve_gate.py history` / `undo` / `restore-baseline` (the 07 Dec rules,
+   tag `baseline-2026-12-07`; plain copies in `versions/`).
+   Note: the IBKR paper account fills with 15-minute-delayed prices, so intraday paper P&L is
+   distorted; the backtest is the honest measure.
+
 **IB Gateway login (IBC).** IBC 3.24.2 is in `ibc\` (not committed). It logs Gateway in to the paper
 account by itself, including the nightly restart and the weekly full login. To turn it on, put
 your paper username and password in `ibc\config.ini` (`IbLoginId=`, `IbPassword=`) yourself.
@@ -84,6 +96,8 @@ runner finds none running. After that, don't start Gateway by hand.
 | `run_daily.ps1`, `run_intraday.ps1`, `run_report.ps1`, `run_precheck.ps1`, `run_review.ps1` | Scheduled runners |
 | `start_gateway.ps1` | Starts IB Gateway through IBC (paper only) |
 | `.claude/skills/daily-review` | Nightly learning review that writes `lessons/` and `learned-*` skills |
+| `strategy_intraday.py` | The intraday buy/sell rules (the only file the nightly improvement changes) |
+| `backtest.py`, `improve_gate.py` | Backtest of those rules, and the gate that keeps or undoes changes |
 | `trade_postmortem.py` | Read-only: what each trade did while open and after the exit (Yahoo prices) |
 | `setup_schedule.ps1` | Creates the Windows scheduled tasks |
 | `trader.py` | Older Alpaca paper version |

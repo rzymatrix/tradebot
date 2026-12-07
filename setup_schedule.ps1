@@ -12,8 +12,9 @@
 # PaperTraderReport    23:10 Kyiv: end-of-day account report to Telegram (run_report.ps1).
 # PaperTraderPreCheck  10 minutes before the US open: health check to Telegram (run_precheck.ps1).
 # PaperTraderReview   23:25 Kyiv: Claude reviews the day and updates lessons\LESSONS.md (run_review.ps1).
+# PaperTraderImprove  00:05 Kyiv Tue-Sat: Claude tries to improve the intraday rules, gated by a backtest (run_improve.ps1).
 # PaperTraderGateway  at Windows sign-in: starts IB Gateway through IBC (start_gateway.ps1).
-# Remove with: Unregister-ScheduledTask -TaskName PaperTrader,PaperTraderIntraday,PaperTraderReport,PaperTraderPreCheck,PaperTraderReview,PaperTraderGateway -Confirm:$false
+# Remove with: Unregister-ScheduledTask -TaskName PaperTrader,PaperTraderIntraday,PaperTraderReport,PaperTraderPreCheck,PaperTraderReview,PaperTraderGateway,PaperTraderImprove -Confirm:$false
 
 param([string[]]$Only)     # e.g. -Only PaperTraderReport re-creates just that task (used by the self-repair)
 
@@ -71,11 +72,17 @@ $reviewSettings = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTim
 if (Want "PaperTraderReview") { Register-ScheduledTask -TaskName "PaperTraderReview" -Action (New-PsAction "run_review.ps1") `
     -Trigger $review -Settings $reviewSettings -Force | Out-Null }
 
+# Nightly self-improvement of the intraday rules, after each trading day (00:05 Kyiv, Tue-Sat)
+$improve = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Tuesday, Wednesday, Thursday, Friday, Saturday -At "00:05"
+$improveSettings = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 90) -MultipleInstances IgnoreNew
+if (Want "PaperTraderImprove") { Register-ScheduledTask -TaskName "PaperTraderImprove" -Action (New-PsAction "run_improve.ps1") `
+    -Trigger $improve -Settings $improveSettings -Force | Out-Null }
+
 # Start IB Gateway through IBC when you sign in to Windows (does nothing until IBC has your login)
 $logon = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
 $gwSettings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 5) -MultipleInstances IgnoreNew
 if (Want "PaperTraderGateway") { Register-ScheduledTask -TaskName "PaperTraderGateway" -Action (New-PsAction "start_gateway.ps1") `
     -Trigger $logon -Settings $gwSettings -Force | Out-Null }
 
-Get-ScheduledTask -TaskName PaperTrader, PaperTraderIntraday, PaperTraderReport, PaperTraderPreCheck, PaperTraderReview, PaperTraderGateway | Format-Table TaskName, State
-"Created: PaperTrader (weekdays hourly 16:35-22:35), PaperTraderIntraday (weekdays every 5 min, 15:30-23:59), PaperTraderReport (weekdays 23:10, Telegram) PaperTraderPreCheck (10 min before the open, Telegram), PaperTraderReview (weekdays 23:25) and PaperTraderGateway (at sign-in)."
+Get-ScheduledTask -TaskName PaperTrader, PaperTraderIntraday, PaperTraderReport, PaperTraderPreCheck, PaperTraderReview, PaperTraderGateway, PaperTraderImprove | Format-Table TaskName, State
+"Created: PaperTrader (weekdays hourly 16:35-22:35), PaperTraderIntraday (weekdays every 5 min, 15:30-23:59), PaperTraderReport (weekdays 23:10, Telegram) PaperTraderPreCheck (10 min before the open, Telegram), PaperTraderReview (weekdays 23:25), PaperTraderImprove (00:05 Tue-Sat) and PaperTraderGateway (at sign-in)."
