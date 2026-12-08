@@ -5,7 +5,7 @@ From the study sessions (22 years of SPY, lessons/research/2026-12-08-regime-swi
 worst drawdowns. Strong stocks bought below it lagged; dips in leaders still worked, about half as
 well. So:
   SPY above its 200dma: full size, idle cash parked in an index fund (parking.py)
-  SPY below:            half size for new swing positions, no index fund (cash)
+  SPY below:            half size for new swing positions, idle cash in Treasury bills (SGOV)
 
 Used by trader_ibkr.py (main's swing buys), tournament.py (strategy sizes) and parking.py.
 The answer is cached for 30 minutes in market_switch.json.
@@ -56,9 +56,9 @@ def spy_switch(max_age_min=30):
 def describe(s=None):
     s = s or spy_switch()
     if s.get("spy") is None:
-        return f"SPY vs 200-day average unknown ({s.get('stale')}); treated as below: half size, no index fund"
+        return f"SPY vs 200-day average unknown ({s.get('stale')}); treated as below: half size, idle cash in Treasury bills"
     side = "above" if s["above"] else "below"
-    rule = "full size, idle cash in the index fund" if s["above"] else "half size for new swing buys, idle cash stays cash"
+    rule = "full size, idle cash in the index fund (RSP)" if s["above"] else "half size for new swing buys, idle cash in Treasury bills (SGOV)"
     return f"SPY {s['spy']:.2f} is {side} its 200-day average {s['ma200']:.2f}: {rule}"
 
 

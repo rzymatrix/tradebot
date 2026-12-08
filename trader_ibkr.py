@@ -307,7 +307,7 @@ def place_new_entries(ib, account, cfg, equity, portfolio, trades, state, today,
     held = {i.contract.symbol for i in portfolio if i.position}
     pending_buys = [t for t in trades if t.order.action == "BUY" and not t.order.parentId]
     invested = sum(abs(float(i.marketValue)) for i in portfolio
-                   if i.position and i.contract.symbol != bots.PARK_SYMBOL)     # the index fund is cash
+                   if i.position and i.contract.symbol not in bots.PARK_SYMBOLS)   # parked cash
     invested += sum(t.order.totalQuantity * (t.order.lmtPrice or 0) for t in pending_buys)
     busy = held | {t.contract.symbol for t in trades} | set(taken)
     placed_today = state.setdefault("placed", {}).setdefault(today.isoformat(), [])

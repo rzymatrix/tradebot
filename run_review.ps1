@@ -25,7 +25,7 @@ python "$dir\market_study.py" 2>&1 | Select-Object -Last 3 | ForEach-Object { "$
 python "$dir\insider_buys.py" --days 4 2>&1 | ForEach-Object { "$_" } | Out-File -Append -Encoding utf8 $log
 
 claude -p "Use the daily-review skill to review today's trading day, $today, and learn from it. Write only the files the skill lists (all in lessons\, including your learned skills in lessons\skills)." `
-    --allowedTools "Read,Glob,Grep,Skill,Bash(python trade_postmortem.py:*),Edit(lessons/**)" `
+    --allowedTools "Read,Glob,Grep,Skill,Bash(python trade_postmortem.py:*),Bash(python skill_scorecard.py),Edit(lessons/**)" `
     2>&1 | ForEach-Object { "$_" } | Out-File -Append -Encoding utf8 $log
 
 $summary = "$dir\lessons\telegram-$today.txt"

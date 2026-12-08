@@ -12,7 +12,7 @@ earned it in the strategy tournament (section 7):
 |---|---|---|
 | Swing strategy | breakouts from `watchlist.json` (Claude's analysis), bracket orders | **dip in a leader** (`strategies/dip_in_leader.py`, via `tournament.py`): 10% of the book per stock, market-on-close, stop on a daily close 3x ATR below, sold after 20 days |
 | Swing on/off (both) | SPY vs its 200-day average (`market_switch.py`): above = full size; below = half size, at most 50% of the book | same |
-| Idle cash (both) | in the RSP equal-weight index fund while SPY is above its 200dma (`parking.py`), 10% kept as cash | same, 20% kept as cash |
+| Idle cash (both) | parked (`parking.py`): RSP equal-weight index fund while SPY is above its 200dma, SGOV Treasury bills while below; 10% kept as cash | same, 20% kept as cash |
 | Risk per swing trade / max position | 1% / 15% | dip: 10% per stock, max 10 stocks |
 | Reward/risk, stop distance | >= 2, within 10% | - |
 | Intraday: posture from the analysis | no new buys on cash/defensive days | keeps buying, at least 30% of its book |
@@ -48,7 +48,7 @@ books keep their own shares, and it never counts as "invested" for the exposure 
    - `intraday_momentum.py` - intraday momentum on 5-minute bars (VWAP + 20-bar EMA + volume),
      protective stops, flat before the close. Follows the latest market posture (updated 3 times a day) for new buys.
    - **~20 minutes before the close (`run_tournament.ps1`)**: `tournament.py day` (the strategies,
-     including risky's dip-in-a-leader orders) and `parking.py` (idle cash into or out of RSP).
+     including risky's dip-in-a-leader orders) and `parking.py` (idle cash into RSP or SGOV Treasury bills).
 0. **Pre-market check (`run_precheck.ps1`, 10 minutes before the US open)** - `health_check.py` checks
    IB Gateway (logged in to a paper account), the scheduled tasks, the claude CLI, the FMP key and
    Yahoo prices, then sends "everything is working" or a list of what is wrong to Telegram.
@@ -70,6 +70,8 @@ books keep their own shares, and it never counts as "invested" for the exposure 
    and learns from them:
    - adds each trade to `lessons/trade_journal.csv`, so patterns build up over the days,
    - rewrites `lessons/LESSONS.md` and writes `lessons/review-<date>.md`,
+   - checks with `skill_scorecard.py` whether each learned skill's choices beat SPY 10 days later,
+     and deletes skills that hurt,
    - creates or improves analysis skills in `lessons/skills/learned-*/` (logged in
      `lessons/changes.md`), which the hourly market analysis follows when it picks stocks,
    - sends a "what I learned today" message to Telegram.
@@ -166,9 +168,11 @@ runner finds none running. After that, don't start Gateway by hand.
 | `backtest.py`, `improve_gate.py` | Backtest of those rules, and the gate that keeps or undoes changes |
 | `study_tools.py`, `research_lib.py` | The study sessions' sandbox: checks and runs research scripts; read-only data helpers |
 | `market_study.py`, `insider_buys.py` | Read-only nightly market study (S&P 500 movers, conditions, setup scorecard) and SEC insider purchases |
+| `skill_scorecard.py` | Read-only: did each learned skill's choices (logged in `lessons/skill_effects.csv`) beat SPY 10 days later? The review deletes skills that hurt |
+| `history_ibkr.py` | One-off backfill of older 5-minute bars from IBKR into `backtest_data/` (months instead of Yahoo's 60 days) |
 | `trade_postmortem.py` | Read-only: what each trade did while open and after the exit (Yahoo prices) |
 | `signal_pnl.py` | Read-only: intraday P&L at the prices the bot saw (paper fills use 15-minute-old prices); a line in the daily report |
-| `market_switch.py`, `parking.py` | SPY vs its 200-day average (swing on/off and size); idle cash into the RSP index fund |
+| `market_switch.py`, `parking.py` | SPY vs its 200-day average (swing on/off and size); idle cash parked in RSP (strong market) or SGOV Treasury bills (weak) |
 | `tournament.py`, `strategies/` | Strategy tournament (virtual books, fixed promotion rules, Lab book orders); strategy files |
 | `run_tournament.ps1`, `run_study.ps1` | Tournament step near the close; study and lab sessions |
 | `.claude/skills/strategy-lab` | Daily lab session: tournament critic, then new strategies tested on unseen stocks |

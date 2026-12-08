@@ -1,14 +1,15 @@
-"""parking.py - idle cash of the main and risky books goes into an equal-weight S&P 500 fund (RSP).
+"""parking.py - idle cash of the main and risky books is parked in a fund instead of doing nothing.
 
-From the study sessions: the dip strategy beat the equal-weight index by 5-6 points a year, but
-only with idle money parked in the index; idle cash at 0% threw most of the gain away. Every cash
-switch tested over 22 years cost return, except SPY below its 200-day average, which halved the
-worst drawdowns. So, once a day ~15-20 minutes before the US close (run_tournament.ps1):
-  SPY above its 200dma: hold RSP = book equity x (1 - park_reserve) - the book's other stocks
-  SPY below:            sell all RSP (cash)
-Market-on-close orders, tagged ppk- (main) / rpk- (risky); trades only when the gap is at least
-2% of the book, so it doesn't churn. RSP is not counted as "invested" by the bots' exposure limits
-(bots.Book.invested), so it never blocks a real buy. Paper account only.
+  SPY above its 200-day average: RSP  (equal-weight S&P 500; the study's dip portfolio only beat
+                                       the index by 5-6 points a year with idle money in it)
+  SPY below:                      SGOV (0-3 month US Treasury bills: earns interest, barely moves)
+
+Once a day, ~15-20 minutes before the US close (run_tournament.ps1), each book's parked money is set
+to: book equity x (1 - park_reserve) - the book's other stocks, all of it in the fund for today's
+market, none in the other one. Market-on-close orders, tagged ppk- (main) / rpk- (risky); a fund is
+only traded when the change is at least 2% of the book (no churn), or to empty it. Parked funds are
+not counted as "invested" (bots.Book.invested), so they never block a real buy: a new trade is
+paid for by selling some of the fund at that day's close. Paper account only.
 
     python parking.py            act (only 12-25 minutes before the close, once a day)
     python parking.py --dry      show what it would do now, place nothing
@@ -31,6 +32,37 @@ CLIENT_ID = 20
 MIN_TRADE_PCT = 0.02
 
 
+def yahoo_price(sym):
+    import yfinance as yf
+    hist = yf.Ticker(sym).history(period="1d", interval="1m")
+    if hist.empty:
+        hist = yf.Ticker(sym).history(period="5d", interval="1d")
+    return float(hist["Close"].iloc[-1]) if not hist.empty else None
+
+
+def plan(book, cfg, prices, switch):
+    """[(fund, side, qty, target $)] for one book."""
+    equity = book.equity(prices)
+    other = book.invested(prices)
+    total = max(0.0, equity * (1 - cfg.get("park_reserve", 0.1)) - other)
+    use = bots.PARK_SYMBOL if switch["above"] else bots.SAFE_SYMBOL
+    out = []
+    for fund in bots.PARK_SYMBOLS:
+        price = prices[fund]
+        have = book.positions().get(fund, 0.0)
+        target = total if fund == use else 0.0
+        diff = target - have * price
+        if target == 0:
+            qty = int(have)                     # empty it completely
+        elif abs(diff) < MIN_TRADE_PCT * equity:
+            qty = 0
+        else:
+            qty = math.floor(abs(diff) / price)
+        if qty >= 1:
+            out.append((fund, "BUY" if diff > 0 else "SELL", qty, target))
+    return equity, other, out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry", action="store_true")
@@ -51,12 +83,10 @@ def main():
 
     switch = spy_switch(max_age_min=10)
     print(describe(switch))
-    import yfinance as yf
-    hist = yf.Ticker(bots.PARK_SYMBOL).history(period="1d", interval="1m")
-    if hist.empty:
-        print(f"No {bots.PARK_SYMBOL} price from Yahoo - nothing done.")
+    fund_prices = {f: yahoo_price(f) for f in bots.PARK_SYMBOLS}
+    if not all(fund_prices.values()):
+        print(f"No Yahoo price for {[f for f, p in fund_prices.items() if not p]} - nothing done.")
         return 1
-    price = float(hist["Close"].iloc[-1])
 
     from ib_async import IB, Order, Stock
     ib = IB()
@@ -68,41 +98,34 @@ def main():
         account = accounts[0]
         ledger = bots.sync_ledger(ib, dry_run=True, log=lambda m: None)
         prices = bots.account_prices(ib, account)
-        prices[bots.PARK_SYMBOL] = price
-        contract = Stock(bots.PARK_SYMBOL, "SMART", "USD")
+        prices.update(fund_prices)
         for name, cfg in bots.BOTS.items():
             prefix = cfg.get("extra_refs", {}).get("park")
             if not prefix:
                 continue
             book = bots.Book(name, ledger)
-            equity = book.equity(prices)
-            other = book.invested(prices)
-            have = book.positions().get(bots.PARK_SYMBOL, 0.0)
-            target = max(0.0, equity * (1 - cfg.get("park_reserve", 0.1)) - other) if switch["above"] else 0.0
-            diff = target - have * price
-            qty = math.floor(abs(diff) / price)
-            if diff < 0 and target == 0:
-                qty = int(have)                       # sell all of it
-            print(f"{cfg['label']}: equity {equity:,.0f}, stocks {other:,.0f}, {bots.PARK_SYMBOL} "
-                  f"{have:g} sh (${have * price:,.0f}), target ${target:,.0f}")
-            if qty < 1 or (target > 0 and abs(diff) < MIN_TRADE_PCT * equity):
-                print(f"  no change")
-                continue
-            side = "BUY" if diff > 0 else "SELL"
-            ref = f"{prefix}{today}-{bots.PARK_SYMBOL}"
-            if a.dry:
-                print(f"  would {side} {qty} {bots.PARK_SYMBOL} market-on-close ({ref})")
-                continue
-            if not ib.qualifyContracts(contract):
-                print(f"  {bots.PARK_SYMBOL} unknown at IBKR - nothing done")
-                return 1
-            t = ib.placeOrder(contract, Order(action=side, totalQuantity=qty, orderType="MOC", tif="DAY",
-                                              account=account, orderRef=ref))
-            for _ in range(10):
-                ib.sleep(1)
-                if t.orderStatus.status in ("PreSubmitted", "Submitted", "Filled"):
-                    break
-            print(f"  {side} {qty} {bots.PARK_SYMBOL} market-on-close ({ref}) - {t.orderStatus.status}")
+            equity, other, orders = plan(book, cfg, prices, switch)
+            held = ", ".join(f"{f} {book.positions().get(f, 0):g} sh" for f in bots.PARK_SYMBOLS)
+            print(f"{cfg['label']}: equity {equity:,.0f}, stocks {other:,.0f}, parked: {held}")
+            if not orders:
+                print("  no change")
+            # sells first, so the money for a buy is freed at the same close
+            for fund, side, qty, target in sorted(orders, key=lambda o: o[1] != "SELL"):
+                ref = f"{prefix}{today}-{fund}"
+                if a.dry:
+                    print(f"  would {side} {qty} {fund} market-on-close (target ${target:,.0f}, {ref})")
+                    continue
+                contract = Stock(fund, "SMART", "USD")
+                if not ib.qualifyContracts(contract):
+                    print(f"  {fund} unknown at IBKR - skipped")
+                    continue
+                t = ib.placeOrder(contract, Order(action=side, totalQuantity=qty, orderType="MOC", tif="DAY",
+                                                  account=account, orderRef=ref))
+                for _ in range(10):
+                    ib.sleep(1)
+                    if t.orderStatus.status in ("PreSubmitted", "Submitted", "Filled"):
+                        break
+                print(f"  {side} {qty} {fund} market-on-close (target ${target:,.0f}, {ref}) - {t.orderStatus.status}")
     finally:
         ib.disconnect()
     if not a.dry:

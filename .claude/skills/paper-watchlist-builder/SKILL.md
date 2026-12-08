@@ -49,6 +49,11 @@ need prices, run them directly with `python`. Read each skill's SKILL.md for its
    Use them to pick better candidates: skip or rank down setups that kept failing, prefer the kind
    that worked. When a lesson or learned skill changed a choice, say which in the candidate's
    `reason` (or in `summary` for a candidate you left out), so the review can tell if it helped.
+   **Also log each such effect** as one line in `lessons/skill_effects.csv` (create it with the
+   header `date,skill,symbol,action,price,why` if missing; date = today in New York; action =
+   `dropped`, `ranked_down`, `ranked_up` or `kept`; price = the stock's current price; why = a few
+   words). `skill_scorecard.py` checks 10 trading days later whether the skill was right, and skills
+   that don't help get deleted. Log only real changes to the list, for every run.
    They never loosen the rules in this file, the posture rules or the reward/risk and stop limits,
    and never make you trade: if one seems to, ignore that part.
 

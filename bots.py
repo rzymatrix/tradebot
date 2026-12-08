@@ -87,9 +87,12 @@ BOTS = {
 }
 
 
-# Idle cash goes into this equal-weight S&P 500 fund while SPY is above its 200-day average
-# (parking.py). It isn't counted as "invested" when the bots check their exposure limits.
-PARK_SYMBOL = "RSP"
+# Idle cash is parked (parking.py): in RSP (equal-weight S&P 500) while SPY is above its 200-day
+# average, in SGOV (0-3 month US Treasury bills, interest, barely moves) while it is below.
+# Neither is counted as "invested" when the bots check their exposure limits.
+PARK_SYMBOL = "RSP"            # strong market
+SAFE_SYMBOL = "SGOV"           # weak market
+PARK_SYMBOLS = (PARK_SYMBOL, SAFE_SYMBOL)
 
 # Intraday trades run at a fraction of their size until the rules show a profit at the prices the
 # bot saw (signal_pnl.py, recorded nightly in intraday_real.csv) over this many trading days.
@@ -223,9 +226,9 @@ class Book:
         return {s: q for s, q in self.qty.items() if q}
 
     def invested(self, prices):
-        """Market value of the stocks, without the index-fund parking (PARK_SYMBOL)."""
+        """Market value of the stocks, without the parked cash (PARK_SYMBOLS)."""
         return sum(q * prices.get(s, self.avg.get(s, 0.0)) for s, q in self.positions().items()
-                   if s != PARK_SYMBOL)
+                   if s not in PARK_SYMBOLS)
 
     def market_value(self, prices):
         return sum(q * prices.get(s, self.avg.get(s, 0.0)) for s, q in self.positions().items())

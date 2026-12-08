@@ -59,7 +59,10 @@ change the fixed limits, sizes or the record.
 
 ## The method (one strategy at a time, 1-3 per session)
 
-1. **Start.** Read `lessons/strategies/scoreboard.md` (create it if missing, format below), the
+1. **Start.** Read `lessons/strategies/ideas.md` first: if it has an open idea, test the top one
+   this session (then mark it there with the date and verdict); only invent your own idea from the
+   market when the list is empty or done. Then read `lessons/strategies/scoreboard.md` (create it if
+   missing, format below), the
    newest `lessons/market/study-*.md`, `lessons/market/movers.csv`, `lessons/LESSONS.md` and the
    notes in `lessons/research/`. Never re-test a rejected strategy unchanged.
 2. **Look at the market for an idea.** Where do the big moves come from lately: which stocks moved

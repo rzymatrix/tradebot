@@ -291,7 +291,7 @@ def main():
             ceiling_pct = float(ceiling_pct) if isinstance(ceiling_pct, (int, float)) else 50.0
             ceiling_pct = max(ceiling_pct, float(BOT["min_exposure_pct"]))
             budget = max(0.0, min(ceiling_pct, 100.0)) / 100 * equity
-            invested = book.invested(prices)        # the index fund (bots.PARK_SYMBOL) is cash
+            invested = book.invested(prices)        # parked cash (bots.PARK_SYMBOLS) isn't invested
             size_factor = bots.intraday_size_factor(BOT_NAME, log)
             # also skip anything the other bot holds or has orders in (IBKR would merge the positions)
             taken = {p.contract.symbol for p in ib.positions(account) if p.position} | \
