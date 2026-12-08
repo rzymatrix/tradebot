@@ -91,7 +91,11 @@ This is far more evidence than the bots' own ~10 trades a day:
 ## Outputs
 
 1. **`lessons/trade_journal.csv`:** append one row per trade from today. Create it with this header:
-   `date,bot,strategy,symbol,shares,entry,exit,pnl,pnl_pct,minutes,best_pct,worst_pct,after_exit_pct,posture,setup,verdict,lesson`
+   `date,bot,strategy,symbol,shares,entry,exit,pnl,pnl_pct,minutes,best_pct,worst_pct,after_exit_pct,posture,setup,verdict,lesson,fill_pnl,price_basis`
+   - Intraday rows: `entry`, `exit`, `pnl`, `pnl_pct` at the prices the bot saw (the post-mortem's
+     "seen in"/"seen out"/"P&L seen"), `fill_pnl` = the paper-fill P&L, `price_basis` = `seen`.
+     Swing rows: the fills in both (`pnl` = `fill_pnl`), `price_basis` = `fill`.
+   - `best_pct`, `worst_pct`, `after_exit_pct` and the verdict are measured from the seen prices too.
    - `verdict`: one of good, cut_winner, good_exit, chased, stopped_out, against_posture, open.
    - `lesson`: a few words.
    Never rewrite old rows. Don't append the same day twice.
