@@ -34,7 +34,8 @@ KYIV = ZoneInfo("Europe/Kyiv")
 HERE = Path(__file__).resolve().parent
 TASKS = ["PaperTrader", "PaperTraderIntraday", "PaperTraderReport", "PaperTraderPreCheck",
          "PaperTraderReview", "PaperTraderGateway", "PaperTraderImprove",
-         "PaperTraderStudy", "PaperTraderStudyWeekend"]
+         "PaperTraderStudy", "PaperTraderStudyWeekend", "PaperTraderLab",
+         "PaperTraderTournament"]
 
 
 def nyse_open_today(now):

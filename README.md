@@ -5,7 +5,8 @@ Paper-trading bot for Interactive Brokers (IB Gateway, paper account only).
 ## Two bots, one paper account
 
 Two bots trade side by side for comparison, each with its own $100,000 book (`bots.py`;
-the paper account is set to $200,000):
+the paper account is set to $200,000). A third book, **Lab**, trades only the strategies that
+earned it in the strategy tournament (section 7):
 
 | | Main (careful) | Risky |
 |---|---|---|
@@ -94,6 +95,31 @@ not counted in either book. The daily Telegram report shows both bots.
    to `lessons/research/`; a summary goes to Telegram. If Claude finishes early it is restarted with
    the time left, so the whole session is used.
 
+7. **Strategy lab and tournament.** Several strategies compete on real prices; fixed rules decide
+   which ones trade.
+   - **Lab (`run_study.ps1 -Skill strategy-lab`, 03:00 Kyiv every day, 1 hour):** Claude's
+     `strategy-lab` skill studies the market for new strategy ideas, writes the rules down before
+     testing, develops each on one half of the S&P 500 (`research_lib.stock_split()`, "A") and tests
+     it once on the other half ("B", stocks it never saw) and in both halves of the history. A
+     strategy that passes becomes a file `strategies/lab_<name>.py` and joins the tournament.
+     Scoreboard of ideas: `lessons/strategies/scoreboard.md`.
+   - **Tournament (`tournament.py`):** every strategy in `strategies/` (first one:
+     `dip_in_leader.py`, from the study sessions) has a virtual $100,000 book, filled at the official
+     close plus 0.1% costs per side. About 20 minutes before the US close
+     (`run_tournament.ps1`, task `PaperTraderTournament`) it records each strategy's buys and sells;
+     at night it fills them at the close and applies fixed rules (`LIMITS` in `tournament.py`):
+     a virtual strategy goes **live** after at least 20 trades and 30 days averaging +0.3% or more
+     with a drawdown under 15%; a live one goes back to virtual if its last 20 trades average below 0;
+     a virtual one is switched **off** after 40 trades averaging below 0. At most 3 live at once.
+   - **Live** strategies place real paper orders (market-on-close) from a third book, **Lab**
+     ($100,000, orders tagged `lab-`, in the daily report): at most $30,000 per strategy and $6,000
+     per stock, never a stock another bot holds.
+   - **Critic:** the lab session first checks every proposed promotion (too few trades, one lucky
+     trade, results far from the backtest, bugs) and must approve it; demotions need no approval.
+   - The record is in `tournament_data/` (Claude can read it but not change it); the scoreboard and
+     moves are in the lab's Telegram message. The limits are yours: the lab and critic can't change
+     them.
+
 **IB Gateway login (IBC).** IBC 3.24.2 is in `ibc\` (not committed). It logs Gateway in to the paper
 account by itself, including the nightly restart and the weekly full login. To turn it on, put
 your paper username and password in `ibc\config.ini` (`IbLoginId=`, `IbPassword=`) yourself.
@@ -122,6 +148,9 @@ runner finds none running. After that, don't start Gateway by hand.
 | `market_study.py`, `insider_buys.py` | Read-only nightly market study (S&P 500 movers, conditions, setup scorecard) and SEC insider purchases |
 | `trade_postmortem.py` | Read-only: what each trade did while open and after the exit (Yahoo prices) |
 | `signal_pnl.py` | Read-only: intraday P&L at the prices the bot saw (paper fills use 15-minute-old prices); a line in the daily report |
+| `tournament.py`, `strategies/` | Strategy tournament (virtual books, fixed promotion rules, Lab book orders); strategy files |
+| `run_tournament.ps1`, `run_study.ps1` | Tournament step near the close; study and lab sessions |
+| `.claude/skills/strategy-lab` | Daily lab session: tournament critic, then new strategies tested on unseen stocks |
 | `setup_schedule.ps1` | Creates the Windows scheduled tasks |
 | `trader.py` | Older Alpaca paper version |
 

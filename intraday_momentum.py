@@ -183,7 +183,7 @@ def main():
     global DRY_RUN
     ap = argparse.ArgumentParser(description="Paper-only intraday momentum trader")
     ap.add_argument("--dry-run", action="store_true", help="send no orders, write no files")
-    ap.add_argument("--bot", choices=sorted(bots.BOTS), default="main", help="which bot's book to trade")
+    ap.add_argument("--bot", choices=sorted(n for n, b in bots.BOTS.items() if "watchlist" in b), default="main", help="which bot's book to trade")
     args = ap.parse_args()
     DRY_RUN = args.dry_run
     base.DRY_RUN = DRY_RUN                         # trade_log() in trader_ibkr respects this

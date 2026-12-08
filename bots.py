@@ -1,8 +1,9 @@
 """
-bots.py - two bots share one IBKR paper account, each with its own $100,000 book.
+bots.py - the bots share one IBKR paper account, each with its own $100,000 book.
 
   main   careful rules (the original bot): orders tagged pst- (swing) and pim- (intraday)
   risky  looser rules for comparison:      orders tagged rst- (swing) and rim- (intraday)
+  lab    the strategy tournament's live strategies (tournament.py): orders tagged lab-
 
 IBKR only sees one account, so each bot's money is tracked here, from IBKR's own fills:
 every run copies new executions into fills_ledger.csv, and each fill belongs to the bot whose
@@ -61,6 +62,14 @@ BOTS = {
         "allow_cash_posture": True,    # keeps buying on cash/defensive days...
         "min_exposure_pct": 30,        # ...with at least 30% of the book allowed in stocks
         "need_watchlist": False,
+    },
+    # Strategy tournament (tournament.py): real paper orders of the strategies that earned them,
+    # market-on-close, tagged lab-<strategy>-. Not run by trader_ibkr.py / intraday_momentum.py.
+    "lab": {
+        "label": "Lab",
+        "capital": 100_000.0,
+        "swing_ref": "lab-", "intraday_ref": "lbi-",
+        "equity_log": "equity_log_lab.csv",
     },
 }
 

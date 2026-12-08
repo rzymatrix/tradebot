@@ -37,3 +37,7 @@ lessons/
 backtest_data/
 versions/
 research/
+# strategy tournament: its record, the lab book equity, and strategies the lab writes
+tournament_data/
+equity_log_lab.csv
+strategies/lab_*.py

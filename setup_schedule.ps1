@@ -15,8 +15,10 @@
 # PaperTraderImprove  00:05 Kyiv Tue-Sat: Claude tries to improve the intraday rules, gated by a backtest (run_improve.ps1).
 # PaperTraderStudy    01:45 Kyiv Tue-Sat: 1-hour study session (run_study.ps1 -Minutes 60).
 # PaperTraderStudyWeekend 06:00 Kyiv Sat and Sun: 3-hour study session (run_study.ps1 -Minutes 180).
+# PaperTraderLab      03:00 Kyiv daily: 1-hour strategy lab + tournament critic (run_study.ps1 -Skill strategy-lab).
+# PaperTraderTournament 21:40/22:40 Kyiv weekdays: strategy tournament near the close (run_tournament.ps1).
 # PaperTraderGateway  at Windows sign-in: starts IB Gateway through IBC (start_gateway.ps1).
-# Remove with: Unregister-ScheduledTask -TaskName PaperTrader,PaperTraderIntraday,PaperTraderReport,PaperTraderPreCheck,PaperTraderReview,PaperTraderGateway,PaperTraderImprove,PaperTraderStudy,PaperTraderStudyWeekend -Confirm:$false
+# Remove with: Unregister-ScheduledTask -TaskName PaperTrader,PaperTraderIntraday,PaperTraderReport,PaperTraderPreCheck,PaperTraderReview,PaperTraderGateway,PaperTraderImprove,PaperTraderStudy,PaperTraderStudyWeekend,PaperTraderLab,PaperTraderTournament -Confirm:$false
 
 param([string[]]$Only)     # e.g. -Only PaperTraderReport re-creates just that task (used by the self-repair)
 
@@ -94,11 +96,28 @@ $studyWeSettings = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTi
 if (Want "PaperTraderStudyWeekend") { Register-ScheduledTask -TaskName "PaperTraderStudyWeekend" -Action (New-StudyAction 180) `
     -Trigger $studyWe -Settings $studyWeSettings -Force | Out-Null }
 
+# Strategy lab: 1 hour every day at 03:00 (invents and tests new strategies; the tournament's critic)
+$labAction = New-ScheduledTaskAction -Execute "powershell.exe" -WorkingDirectory $dir `
+    -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$dir\run_study.ps1`" -Minutes 60 -Skill strategy-lab"
+$labTrigger = New-ScheduledTaskTrigger -Daily -At "03:00"
+if (Want "PaperTraderLab") { Register-ScheduledTask -TaskName "PaperTraderLab" -Action $labAction `
+    -Trigger $labTrigger -Settings $studySettings -Force | Out-Null }
+
+# Strategy tournament: signals and market-on-close orders ~20 minutes before the US close
+# (two triggers for the clock-change weeks; the script acts only in the right window, once a day)
+$tourTriggers = @(
+    (New-ScheduledTaskTrigger -Weekly -DaysOfWeek $days -At "21:40"),
+    (New-ScheduledTaskTrigger -Weekly -DaysOfWeek $days -At "22:40")
+)
+$tourSettings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 10) -MultipleInstances IgnoreNew
+if (Want "PaperTraderTournament") { Register-ScheduledTask -TaskName "PaperTraderTournament" -Action (New-PsAction "run_tournament.ps1") `
+    -Trigger $tourTriggers -Settings $tourSettings -Force | Out-Null }
+
 # Start IB Gateway through IBC when you sign in to Windows (does nothing until IBC has your login)
 $logon = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
 $gwSettings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 5) -MultipleInstances IgnoreNew
 if (Want "PaperTraderGateway") { Register-ScheduledTask -TaskName "PaperTraderGateway" -Action (New-PsAction "start_gateway.ps1") `
     -Trigger $logon -Settings $gwSettings -Force | Out-Null }
 
-Get-ScheduledTask -TaskName PaperTrader, PaperTraderIntraday, PaperTraderReport, PaperTraderPreCheck, PaperTraderReview, PaperTraderGateway, PaperTraderImprove, PaperTraderStudy, PaperTraderStudyWeekend | Format-Table TaskName, State
-"Created: PaperTrader (weekdays hourly 16:35-22:35), PaperTraderIntraday (weekdays every 5 min, 15:30-23:59), PaperTraderReport (weekdays 23:10, Telegram) PaperTraderPreCheck (10 min before the open, Telegram), PaperTraderReview (weekdays 23:25), PaperTraderImprove (00:05 Tue-Sat), PaperTraderStudy (01:45 Tue-Sat, 1 h), PaperTraderStudyWeekend (Sat/Sun 06:00, 3 h) and PaperTraderGateway (at sign-in)."
+Get-ScheduledTask -TaskName PaperTrader, PaperTraderIntraday, PaperTraderReport, PaperTraderPreCheck, PaperTraderReview, PaperTraderGateway, PaperTraderImprove, PaperTraderStudy, PaperTraderStudyWeekend, PaperTraderLab, PaperTraderTournament | Format-Table TaskName, State
+"Created: PaperTrader (weekdays hourly 16:35-22:35), PaperTraderIntraday (weekdays every 5 min, 15:30-23:59), PaperTraderReport (weekdays 23:10, Telegram) PaperTraderPreCheck (10 min before the open, Telegram), PaperTraderReview (weekdays 23:25), PaperTraderImprove (00:05 Tue-Sat), PaperTraderStudy (01:45 Tue-Sat, 1 h), PaperTraderStudyWeekend (Sat/Sun 06:00, 3 h), PaperTraderLab (daily 03:00, 1 h), PaperTraderTournament (~20 min before the US close) and PaperTraderGateway (at sign-in)."

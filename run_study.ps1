@@ -6,17 +6,20 @@
 #   PaperTraderStudy          01:45 Kyiv Tue-Sat (after each trading day), 60 minutes
 #   PaperTraderStudyWeekend   06:00 Kyiv Sat and Sun, 180 minutes (waits if Saturday's 1-hour
 #                             session is still running)
+#   PaperTraderLab            03:00 Kyiv every day, 60 minutes, -Skill strategy-lab: the strategy lab
+#                             (invents and tests new strategies) and the tournament's critic
 # If Claude finishes early it is started again with the time left, so the whole time is used.
 
-param([int]$Minutes = 60)
+param([int]$Minutes = 60, [ValidateSet("study-hour", "strategy-lab")][string]$Skill = "study-hour")
 
 $dir = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $dir
 $env:PYTHONIOENCODING = "utf-8"
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
-New-Item -ItemType Directory -Force "$dir\logs", "$dir\lessons\study", "$dir\lessons\research", "$dir\research" | Out-Null
-$log = "$dir\logs\study-$(Get-Date -Format yyyy-MM-dd).log"
-"===== $(Get-Date) study session, $Minutes minutes =====" | Out-File -Append -Encoding utf8 $log
+New-Item -ItemType Directory -Force "$dir\logs", "$dir\lessons\study", "$dir\lessons\research", "$dir\research", "$dir\lessons\strategies" | Out-Null
+$lab = $Skill -eq "strategy-lab"
+$log = "$dir\logs\$(if ($lab) { 'lab' } else { 'study' })-$(Get-Date -Format yyyy-MM-dd).log"
+"===== $(Get-Date) $Skill session, $Minutes minutes =====" | Out-File -Append -Encoding utf8 $log
 
 # don't overlap the nightly review, the improvement run or another study session (all write
 # lessons\); wait up to 60 minutes for them
@@ -33,12 +36,23 @@ $deadline = $start.AddMinutes($Minutes)
     ConvertTo-Json | Out-File -Encoding utf8 "$dir\lessons\study\session.json"
 
 $tools = "Read,Glob,Grep,Skill,WebSearch,WebFetch,Edit(lessons/**),Edit(research/**),Bash(python study_tools.py:*)"
+if ($lab) {
+    # the tournament: fill yesterday's virtual orders at the official close, then propose moves
+    # for the critic (the first step of the strategy-lab skill)
+    foreach ($c in "settle", "decide") {
+        "--- tournament.py $c ---" | Out-File -Append -Encoding utf8 $log
+        python "$dir\tournament.py" $c 2>&1 | ForEach-Object { "$_" } | Out-File -Append -Encoding utf8 $log
+    }
+    $tools += ",Edit(strategies/lab_*.py),Bash(python tournament.py check),Bash(python tournament.py scoreboard)"
+}
 $round = 0
 while (($deadline - (Get-Date)).TotalMinutes -gt 10 -and $round -lt 8) {
     $round++
     $left = [int]($deadline - (Get-Date)).TotalMinutes
     $prompt = if ($round -eq 1) {
-        "Use the study-hour skill. This session has $left minutes; use all of it."
+        "Use the $Skill skill. This session has $left minutes; use all of it."
+    } elseif ($lab) {
+        "Use the strategy-lab skill and continue this lab session: $left minutes are left. Read lessons/strategies/scoreboard.md and today's notes in lessons/strategies/ to see what was already done (the critic step is done if lessons/tournament/critic-<today>.json exists), then carry on. Update the session's telegram file at the end."
     } else {
         "Use the study-hour skill and continue this study session: $left minutes are left. Read lessons/research_queue.md and today's notes in lessons/research/ to see what was already done, then carry on with the next question. Update the session's telegram file at the end."
     }
@@ -58,15 +72,27 @@ while (($deadline - (Get-Date)).TotalMinutes -gt 10 -and $round -lt 8) {
     if ($p.ExitCode -ne 0 -and ((Get-Date) - $start).TotalMinutes -lt 2) { break }   # Claude failing at once: don't loop
 }
 
+$extra = ""
+if ($lab) {
+    # carry out the tournament's moves: switch-offs at once, promotions only if the critic approved
+    "--- tournament.py apply ---" | Out-File -Append -Encoding utf8 $log
+    $applied = @(python "$dir\tournament.py" apply 2>&1 | ForEach-Object { "$_" })
+    $applied | Out-File -Append -Encoding utf8 $log
+    $short = @(python "$dir\tournament.py" short 2>&1 | ForEach-Object { "$_" })
+    $moves = @($applied | Where-Object { $_ -match '->|NOT applied' })
+    $extra = "`n" + (($short + $moves) -join "`n")
+}
+
 # send the session's summary (or say that none was written)
 $used = [int]((Get-Date) - $start).TotalMinutes
-$msg = Get-ChildItem "$dir\lessons\study\telegram-*.txt" -ErrorAction SilentlyContinue |
+$pattern = if ($lab) { "telegram-lab-*.txt" } else { "telegram-2*.txt" }
+$msg = Get-ChildItem "$dir\lessons\study\$pattern" -ErrorAction SilentlyContinue |
     Where-Object { $_.LastWriteTime -ge $start } | Sort-Object LastWriteTime | Select-Object -Last 1
-if ($msg) {
-    python -c "import sys; from daily_report import telegram_send; telegram_send(open(sys.argv[1], encoding='utf-8').read())" $msg.FullName 2>&1 |
-        ForEach-Object { "$_" } | Out-File -Append -Encoding utf8 $log
-} else {
-    python -c "import sys; from daily_report import telegram_send; telegram_send(sys.argv[1])" "Tradebot study session ($used min) wrote no summary. See logs\study-$(Get-Date -Format yyyy-MM-dd).log." 2>&1 |
-        ForEach-Object { "$_" } | Out-File -Append -Encoding utf8 $log
-}
+$text = if ($msg) { (Get-Content $msg.FullName -Raw -Encoding UTF8).TrimEnd() } else {
+    "Tradebot $Skill session ($used min) wrote no summary. See $log." }
+$tmp = Join-Path ([System.IO.Path]::GetTempPath()) "tradebot-$Skill-msg.txt"
+[System.IO.File]::WriteAllText($tmp, $text + $extra, (New-Object System.Text.UTF8Encoding $false))
+python -c "import sys; from daily_report import telegram_send; telegram_send(open(sys.argv[1], encoding='utf-8').read())" $tmp 2>&1 |
+    ForEach-Object { "$_" } | Out-File -Append -Encoding utf8 $log
+Remove-Item $tmp -Force -ErrorAction SilentlyContinue
 "===== done after $used minutes =====" | Out-File -Append -Encoding utf8 $log
