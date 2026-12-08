@@ -47,12 +47,27 @@ def nyse_open_today(now):
     return sched.iloc[0]["market_open"].to_pydatetime()
 
 
+def session_disconnected():
+    """True if this Windows session is disconnected (no screen, so IB Gateway can't run)."""
+    try:
+        out = subprocess.run(["quser"], capture_output=True, text=True, timeout=10).stdout
+    except Exception:
+        return False
+    return any(line.startswith(">") and " Disc " in line for line in out.splitlines())
+
+
 def check_gateway(problems, info):
     try:
         socket.create_connection((HOST, PORT), timeout=5).close()
     except OSError:
-        problems.append("IB Gateway is not running (port 4002 refused). "
-                        "Open IB Gateway on the PC and log in to the PAPER account.")
+        if session_disconnected():
+            problems.append("IB Gateway is not serving the bots (port 4002 refused) because this Windows "
+                            "session is disconnected (Remote Desktop closed without signing out): Gateway "
+                            "has no screen and can't start. Connect to the PC again; the bots restart "
+                            "Gateway within 5-15 minutes.")
+        else:
+            problems.append("IB Gateway is not running (port 4002 refused). "
+                            "Open IB Gateway on the PC and log in to the PAPER account.")
         return
     try:
         from ib_async import IB
