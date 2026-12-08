@@ -39,6 +39,10 @@ $100,000 book filled at real closing prices, and fixed rules propose moves betwe
 `tournament_data/trades.csv`, `tournament_data/state.json`; read only). If there is no pending file
 or no promotion in it, write a verdict with empty lists and go on.
 
+Moves are `virtual -> live` (Lab book), and for a strategy assigned to a bot's own swing money
+(`dip_in_leader` trades the risky book since 09 Dec, the user's decision) `paused -> assigned`
+(resuming after a pause). Both need your approval; pauses and switch-offs don't.
+
 You are the critic: you check, you don't decide. For each proposed **promotion to live**, look for
 reasons the numbers mislead:
 - too few independent trades (many on one sell-off day, or one stock or sector making the profit),

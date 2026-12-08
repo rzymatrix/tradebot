@@ -1,6 +1,6 @@
 ---
 name: paper-watchlist-builder
-description: Each trading day (hourly during the US session), run the tradermonty market-analysis and screening skills and write watchlist.json (main bot) and watchlist_risky.json (risky bot) for the IBKR paper trading bots (trader_ibkr.py). Use when asked to build today's watchlist or when run by the hourly schedule.
+description: Each trading day (3 times during the US session: 16:35, 18:35 and 20:35 Kyiv), run the tradermonty market-analysis and screening skills and write watchlist.json (main bot) and watchlist_risky.json (risky bot) for the IBKR paper trading bots (trader_ibkr.py). Use when asked to build today's watchlist or when run by the hourly schedule.
 ---
 
 # Paper Watchlist Builder
@@ -93,9 +93,9 @@ need prices, run them directly with `python`. Read each skill's SKILL.md for its
      CAUTION or NORMAL: no limit from this check.
    - exposure-coach NEW_ENTRY_ALLOWED with a ceiling of 60 or more and distribution risk NORMAL:
      `risk-on`.
-   (The risky bot keeps buying even when its posture is cash/defensive, with at least 30% of its
-   book in stocks. The main bot never does.)
-6. **Screen - always, even when the main bot is in cash** (the risky bot needs candidates).
+   (Posture and ceiling now only steer the bots' INTRADAY trades. Swing buys are switched by SPY vs
+   its 200-day average in code (market_switch.py, from 22 years of data), not by the posture.)
+6. **Screen - always** (the main bot's swing buys no longer depend on the posture).
    Run `vcp-screener` (`screen_vcp.py`) through the shim with `--full-sp500`.
    If it returns nothing usable, try `canslim-screener` through the shim.
 7. **Plan.** Run `breakout-trade-planner` (`plan_breakout_trades.py`) on the screener JSON with
@@ -103,13 +103,15 @@ need prices, run them directly with `python`. Read each skill's SKILL.md for its
 8. **Earnings check.** Run `python earnings_check.py SYM1 SYM2 ...` (project folder, Yahoo data)
    on the plans. Mark any stock shown as `SOON` (reports within 10 days).
 9. **Pick the candidates** (best setup quality first, at most 5 per file):
-   - **Main bot:** only if its posture is not cash/defensive and its ceiling is above 0. Plans that
-     meet the main rules (reward/risk >= 2, stop within 10%), without `SOON` earnings stocks
-     (a gap on earnings can jump straight past the stop). Otherwise an empty list.
-   - **Risky bot:** always. Plans that meet the risky rules (reward/risk >= 1.5, stop within 12%).
-     `SOON` earnings stocks are allowed; say so in their `reason`.
-   - The two lists may share stocks (the bots never hold the same stock at once; whichever gets
-     to it first takes it).
+   - **Main bot:** whatever the posture. Plans that meet the main rules (reward/risk >= 2, stop
+     within 10%), without `SOON` earnings stocks (a gap on earnings can jump straight past the
+     stop). The code halves the size while SPY is below its 200-day average. The main bot is the
+     comparison bot: it keeps the breakout approach so we can see whether the risky bot's new
+     approach does better.
+   - **Risky bot: an empty list, always.** Since 09 Dec (the user's decision) its swing money
+     trades "dip in a leader" (strategies/dip_in_leader.py, run by tournament.py near the close),
+     because breakouts and VCPs lagged the average stock over 10 years. Still write its posture
+     and ceiling: its intraday trades use them.
 10. **Write `watchlist.json` (main) and `watchlist_risky.json` (risky)**, each in exactly this
     format (today's date in New York time), with `generated_by` set to `paper-watchlist-builder`
     in the main file and `paper-watchlist-builder (risky)` in the risky one:

@@ -9,6 +9,7 @@ intraday bot's rules goes live. The nightly-improve skill edits strategy_intrada
   python improve_gate.py watch               check the last change on the days since it went live;
                                              undo it if it does worse than the version before it
   python improve_gate.py finish              end of the night: undo anything not applied, write the message
+  python improve_gate.py status              exit 3 if the last kept change is still waiting for confirmation
 
 For you:
   python improve_gate.py history             every change, kept, rejected or undone
@@ -17,8 +18,12 @@ For you:
 
 A change is kept only if ALL of these hold:
   - only strategy_intraday.py changed, it passes the code rules (no files, network, orders, look-ahead)
-  - main+risky P&L is better than the live rules on BOTH halves of the price history
+  - main+risky P&L is better than the live rules on BOTH halves of the tuning days
     (by at least $50 per half), so it isn't just luck on one stretch
+  - and not worse on the newest 15 trading days, which the tuning never sees (backtest.py hides
+    them; the gate only says pass/fail on them)
+  - the last kept change has been confirmed: it held up on 10 new trading days (watch). Until then
+    no new change is kept, and the nightly run doesn't start Claude (run_improve.ps1)
   - at least 60 simulated trades, and the worst drawdown is not more than 25% deeper
   - at most 15 evaluations per night (trying hundreds of variations would only fit noise)
   - the US market is closed
@@ -35,9 +40,11 @@ from zoneinfo import ZoneInfo
 
 HERE = Path(__file__).resolve().parent
 STRATEGY = "strategy_intraday.py"
-WORK = HERE / "lessons" / "improve"
-HISTORY = WORK / "history.jsonl"
-NIGHT = WORK / "tonight.json"
+WORK = HERE / "lessons" / "improve"          # the Telegram message (Claude may read and edit lessons/)
+DATA = HERE / "improve_data"                 # the gate's own record: Claude can read it, not edit it
+HISTORY = DATA / "history.jsonl"
+NIGHT = DATA / "tonight.json"
+CONFIRM_DAYS = 10
 BASELINE_TAG = "baseline-2026-12-07"
 MAX_EVALS = 15
 MIN_GAIN_PER_HALF = 50.0
@@ -66,6 +73,29 @@ def git(*args, check=True):
 
 def today():
     return dt.datetime.now(KYIV).date().isoformat()
+
+
+def _migrate():
+    DATA.mkdir(exist_ok=True)
+    for name in ("history.jsonl", "tonight.json"):
+        old = WORK / name
+        if old.exists() and not (DATA / name).exists():
+            (DATA / name).write_text(old.read_text(encoding="utf-8"), encoding="utf-8")
+            old.unlink()
+
+
+_migrate()
+
+
+def pending_change():
+    """The last kept change that is neither undone nor confirmed yet (or None)."""
+    hist = history()
+    done = {h["commit"] for h in hist if h.get("status") in ("undone", "confirmed")}
+    live = [h for h in hist if h.get("status") == "live" and h["commit"] not in done]
+    last_live = [h for h in hist if h.get("status") == "live"]
+    if live and last_live and live[-1] is last_live[-1]:
+        return live[-1]
+    return None
 
 
 def night():
@@ -219,20 +249,31 @@ def evaluate(n, count=True):
         return {"pass": False, "reasons": probs}
     base = backtest.run(live_version_file(), update=False, quiet=True)
     new = backtest.run(HERE / STRATEGY, update=False, quiet=True)
-    out = {"pass": True, "reasons": [], "period": new["risky"]["period"]}
-    for part in ("all", "first_half", "second_half"):
+    out = {"pass": True, "reasons": [], "period": new["risky"]["period"],
+           "dev_period": new["risky"]["dev_period"]}
+    for part in ("all", "first_half", "second_half", "dev", "dev_first", "dev_second", "holdout"):
         out[part] = {"live": combined(base, part), "new": combined(new, part)}
-    out["by_bot"] = {b: {"live": base[b]["all"], "new": new[b]["all"]} for b in ("main", "risky")}
-    for part in ("first_half", "second_half"):
+    out["by_bot"] = {b: {"live": base[b]["dev"], "new": new[b]["dev"]} for b in ("main", "risky")}
+    for part in ("dev_first", "dev_second"):
         gain = out[part]["new"]["pnl"] - out[part]["live"]["pnl"]
         if gain < MIN_GAIN_PER_HALF:
             out["pass"] = False
-            out["reasons"].append(f"{part.replace('_', ' ')}: {gain:+.2f} vs the live rules "
-                                  f"(needs at least +{MIN_GAIN_PER_HALF:.0f})")
-    if out["all"]["new"]["trades"] < MIN_TRADES:
+            out["reasons"].append(f"{'first' if part == 'dev_first' else 'second'} half of the tuning days: "
+                                  f"{gain:+.2f} vs the live rules (needs at least +{MIN_GAIN_PER_HALF:.0f})")
+    if out["dev"]["new"]["trades"] < MIN_TRADES:
         out["pass"] = False
-        out["reasons"].append(f"only {out['all']['new']['trades']} trades (needs {MIN_TRADES})")
-    dd_live, dd_new = out["all"]["live"]["max_drawdown"], out["all"]["new"]["max_drawdown"]
+        out["reasons"].append(f"only {out['dev']['new']['trades']} trades (needs {MIN_TRADES})")
+    if new["risky"]["holdout_start"]:
+        if out["holdout"]["new"]["pnl"] < out["holdout"]["live"]["pnl"]:
+            out["pass"] = False
+            out["reasons"].append(f"worse than the live rules on the {backtest.HOLDOUT_DAYS} held-out newest days")
+        out["holdout_ok"] = out["holdout"]["new"]["pnl"] >= out["holdout"]["live"]["pnl"]
+    waiting = pending_change()
+    if waiting:
+        out["pass"] = False
+        out["reasons"].append(f"the last kept change ({waiting.get('tag')}) is still being checked on live "
+                              f"days; no new change until it is confirmed")
+    dd_live, dd_new = out["dev"]["live"]["max_drawdown"], out["dev"]["new"]["max_drawdown"]
     if dd_new > max(dd_live * MAX_DD_WORSE, dd_live + 100):
         out["pass"] = False
         out["reasons"].append(f"worst drawdown {dd_new:.0f} vs {dd_live:.0f} live (more than 25% deeper)")
@@ -243,14 +284,16 @@ def show(res):
     if "all" not in res:
         print("REJECTED: " + "; ".join(res["reasons"]))
         return
-    print(f"Backtest {res['period']} (main + risky, $1/order commission, 0.02% slippage):")
-    for part in ("all", "first_half", "second_half"):
+    print(f"Backtest of the tuning days {res['dev_period']} (main + risky, $1/order commission, 0.02% slippage):")
+    for part in ("dev", "dev_first", "dev_second"):
         l, w = res[part]["live"], res[part]["new"]
         print(f"  {part:11s} live {l['pnl']:+9.2f} ({l['trades']} trades, dd {l['max_drawdown']:.0f})   "
               f"new {w['pnl']:+9.2f} ({w['trades']} trades, dd {w['max_drawdown']:.0f})")
     for b, d in res["by_bot"].items():
         print(f"  {b:5s} live {d['live']['pnl']:+9.2f} win {d['live']['win_rate']}%   "
               f"new {d['new']['pnl']:+9.2f} win {d['new']['win_rate']}%")
+    if "holdout_ok" in res:
+        print(f"  held-out newest days: {'not worse - OK' if res['holdout_ok'] else 'WORSE - fails'} (numbers not shown)")
     print("PASSES the gate" if res["pass"] else "FAILS the gate: " + "; ".join(res["reasons"]))
 
 
@@ -353,13 +396,10 @@ def revert_last(reason, n=None):
 def cmd_watch(n):
     """Judge the last kept change on the days since it went live, on fresh real prices."""
     import backtest
-    hist = history()
-    undone = {h["commit"] for h in hist if h.get("status") == "undone"}
-    live = [h for h in hist if h.get("status") == "live" and h["commit"] not in undone]
-    if not live:
-        print("No kept change to watch.")
+    last = pending_change()
+    if not last:
+        print("No kept change waiting for confirmation.")
         return 0
-    last = live[-1]
     # errors from the rules in the live bot's logs since the change -> undo at once
     errors = 0
     for log in (HERE / "logs").glob("intraday-*.log"):
@@ -377,7 +417,26 @@ def cmd_watch(n):
     n["events"].append(f"watch: {last.get('tag')} {diff:+.2f} over {days} days")
     if days >= 3 and diff < -MIN_GAIN_PER_HALF:
         return revert_last(f"it did {diff:+.2f} worse than the rules before it over {days} new days", n)
+    if days >= CONFIRM_DAYS:
+        if diff >= 0:
+            record({"date": today(), "status": "confirmed", "commit": last["commit"], "tag": last.get("tag"),
+                    "summary": last["summary"], "reason": f"{diff:+.2f} vs the rules before it over {days} new days"})
+            n["events"].append(f"confirmed: {last['summary']} ({diff:+.2f} over {days} days)")
+            print(f"CONFIRMED {last.get('tag')}: {diff:+.2f} over {days} new days. New changes can be kept again.")
+            return 0
+        return revert_last(f"it didn't hold up: {diff:+.2f} vs the rules before it over {days} new days", n)
+    n["waiting"] = {"tag": last.get("tag"), "days": days, "diff": round(diff, 2)}
     return 0
+
+
+def cmd_status():
+    last = pending_change()
+    if not last:
+        print("No kept change waiting for confirmation: new changes can be tried.")
+        return 0
+    print(f"Waiting: {last.get('tag')} ({last['summary']}) needs {CONFIRM_DAYS} new trading days "
+          "without doing worse before another change can be kept.")
+    return 3
 
 
 def cmd_finish(n):
@@ -396,8 +455,14 @@ def cmd_finish(n):
         lines.append(f"Backtest, both bots: {a['live']['pnl']:+.0f} -> {a['new']['pnl']:+.0f} $ "
                      f"(first half {s1['live']['pnl']:+.0f} -> {s1['new']['pnl']:+.0f}, "
                      f"second half {s2['live']['pnl']:+.0f} -> {s2['new']['pnl']:+.0f}).")
-    if not kept:
+    w = n.get("waiting")
+    if not kept and w:
+        lines.append(f"No new rule tried tonight: the last change ({w['tag']}) is being checked on live days "
+                     f"({w['days']} of {CONFIRM_DAYS}, {w['diff']:+.0f} $ vs the rules before it so far).")
+    elif not kept:
         lines.append(f"No rule change tonight (evaluations: {n['evals']}; none passed the safety gate).")
+    for h in [h for h in history() if h.get("date") == today() and h.get("status") == "confirmed"]:
+        lines.append(f"Confirmed on live days: {h['summary']} ({h['reason']}).")
     for h in rej:
         lines.append(f"Tried and rejected: {h['summary']}")
     lines.append("Undo the last change: tell Claude \"undo the last auto change\".")
@@ -451,6 +516,8 @@ def main():
             return cmd_finish(n)
         if cmd == "history":
             return cmd_history()
+        if cmd == "status":
+            return cmd_status()
         if cmd == "undo":
             return revert_last("undone by the user", n)
         if cmd == "restore-baseline":

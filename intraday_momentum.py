@@ -291,7 +291,8 @@ def main():
             ceiling_pct = float(ceiling_pct) if isinstance(ceiling_pct, (int, float)) else 50.0
             ceiling_pct = max(ceiling_pct, float(BOT["min_exposure_pct"]))
             budget = max(0.0, min(ceiling_pct, 100.0)) / 100 * equity
-            invested = book.market_value(prices)
+            invested = book.invested(prices)        # the index fund (bots.PARK_SYMBOL) is cash
+            size_factor = bots.intraday_size_factor(BOT_NAME, log)
             # also skip anything the other bot holds or has orders in (IBKR would merge the positions)
             taken = {p.contract.symbol for p in ib.positions(account) if p.position} | \
                     {t.contract.symbol for t in ib.openTrades() if not t.isDone()}
@@ -312,7 +313,7 @@ def main():
                 except Exception as e:
                     log(f"WARNING: strategy_intraday entry rule failed for {sym}: {e}")
                     continue
-                qty = math.floor(min(equity * cfg["intraday_position_pct"], budget - invested) / price)
+                qty = math.floor(min(equity * cfg["intraday_position_pct"] * size_factor, budget - invested) / price)
                 if qty < 1 or stop <= 0 or stop >= price:
                     log(f"{sym}: buy signal but no room under the {ceiling_pct:.0f}% exposure ceiling")
                     continue

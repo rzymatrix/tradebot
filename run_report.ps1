@@ -12,6 +12,9 @@ $log = "$dir\logs\report-$(Get-Date -Format yyyy-MM-dd).log"
 "===== $(Get-Date) =====" | Out-File -Append -Encoding utf8 $log
 python "$dir\daily_report.py" --telegram 2>&1 | ForEach-Object { "$_" } | Out-File -Append -Encoding utf8 $log
 
+# the day's intraday result at the prices the bot saw (ends the half-size probation, bots.py)
+python "$dir\signal_pnl.py" --record 2>&1 | ForEach-Object { "$_" } | Out-File -Append -Encoding utf8 $log
+
 # Automatic upkeep, once a day after the report:
 # - repair the scheduled tasks if one was deleted or disabled (Telegram only if it fixed something)
 python "$dir\health_check.py" --tasks-only 2>&1 | ForEach-Object { "$_" } | Out-File -Append -Encoding utf8 $log

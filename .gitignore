@@ -41,3 +41,9 @@ research/
 tournament_data/
 equity_log_lab.csv
 strategies/lab_*.py
+# market switch cache, index-fund parking, intraday real-price record, the gate's record
+market_switch.json
+market_switch.tmp
+parking_state.json
+intraday_real.csv
+improve_data/

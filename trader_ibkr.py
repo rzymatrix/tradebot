@@ -36,6 +36,7 @@ from types import SimpleNamespace
 from ib_async import IB, Stock
 
 import bots
+from market_switch import describe, spy_switch
 
 # ---------------------------------------------------------------- hard limits
 HOST = "127.0.0.1"
@@ -279,6 +280,10 @@ def mark_closed(portfolio, trades, state):
 def place_new_entries(ib, account, cfg, equity, portfolio, trades, state, today, taken=()):
     """`taken` = symbols the whole account holds or has orders in (either bot): never bought here,
     because IBKR would merge the two bots' shares into one position."""
+    if BOT.get("swing_entries", "watchlist") != "watchlist":
+        log(f"{BOT['label']} bot's swing money trades {BOT['swing_entries']} (tournament.py near the close); "
+            "no new watchlist entries here.")
+        return
     wl_name = BOT["watchlist"]
     wl = load_json(HERE / wl_name, None)
     if not wl:
@@ -290,21 +295,19 @@ def place_new_entries(ib, account, cfg, equity, portfolio, trades, state, today,
     regime = wl.get("regime") or {}
     posture = str(regime.get("posture", "")).lower()
     log(f"Regime: {posture or 'unknown'} - {regime.get('summary', '')}")
-    if posture in ("cash", "defensive") and not BOT["allow_cash_posture"]:
-        log("Posture is cash/defensive, no new buys.")
-        return
-    ceiling_pct = regime.get("exposure_ceiling_pct")
-    if not isinstance(ceiling_pct, (int, float)):
-        log("No exposure ceiling in watchlist, using 50%.")
-        ceiling_pct = 50
-    if ceiling_pct < BOT["min_exposure_pct"]:
-        log(f"{BOT['label']} bot: raising the exposure ceiling {ceiling_pct}% -> {BOT['min_exposure_pct']}%")
-        ceiling_pct = BOT["min_exposure_pct"]
-    ceiling = max(0.0, min(float(ceiling_pct), 100.0)) / 100 * equity
+    # The one market switch (market_switch.py, from 22 years of data): SPY above its 200-day
+    # average -> full size; below -> half size and at most 50% of the book. The analysis's
+    # posture no longer stops swing buys (every "go to cash" signal tested cost return).
+    switch = spy_switch()
+    size_factor = switch["factor"]
+    ceiling_pct = 100.0 if switch["above"] else 100.0 * switch["factor"]
+    log(describe(switch) + f" (posture from the analysis: {posture or 'unknown'}, not used for swing buys)")
+    ceiling = ceiling_pct / 100 * equity
 
     held = {i.contract.symbol for i in portfolio if i.position}
     pending_buys = [t for t in trades if t.order.action == "BUY" and not t.order.parentId]
-    invested = sum(abs(float(i.marketValue)) for i in portfolio if i.position)
+    invested = sum(abs(float(i.marketValue)) for i in portfolio
+                   if i.position and i.contract.symbol != bots.PARK_SYMBOL)     # the index fund is cash
     invested += sum(t.order.totalQuantity * (t.order.lmtPrice or 0) for t in pending_buys)
     busy = held | {t.contract.symbol for t in trades} | set(taken)
     placed_today = state.setdefault("placed", {}).setdefault(today.isoformat(), [])
@@ -343,8 +346,8 @@ def place_new_entries(ib, account, cfg, equity, portfolio, trades, state, today,
             log(f"{sym}: price {price:.2f} is more than {cfg['max_chase']:.0%} above entry {entry:.2f}, too late")
             continue
 
-        qty = math.floor(equity * cfg["risk_per_trade"] / (entry - stop))
-        qty = min(qty, math.floor(equity * cfg["max_position_pct"] / entry))
+        qty = math.floor(equity * cfg["risk_per_trade"] * size_factor / (entry - stop))
+        qty = min(qty, math.floor(equity * cfg["max_position_pct"] * size_factor / entry))
         qty = min(qty, math.floor(max(0.0, ceiling - invested) / entry))
         if qty < 1:
             log(f"{sym}: size works out below 1 share (exposure ceiling or risk limits), skipping")

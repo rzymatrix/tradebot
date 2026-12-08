@@ -10,6 +10,7 @@ way a real-time account would have filled it:
 Costs are left out on both sides (the paper account charges none).
 
 Usage: python signal_pnl.py [YYYY-MM-DD]     (default: today)
+       python signal_pnl.py --record [DAY]  add the day's result to intraday_real.csv (23:10 report)
 Used by daily_report.py and trade_postmortem.py.
 """
 
@@ -178,7 +179,39 @@ def report_line(trips):
     return line
 
 
+def record(day):
+    """Add the day's intraday result per bot to intraday_real.csv (once per day; trading days only).
+    bots.intraday_size_factor() reads it to end the half-size probation."""
+    import pandas_market_calendars as mcal
+    import bots
+    if mcal.get_calendar("NYSE").schedule(day, day).empty:
+        print(f"{day}: market closed, nothing recorded")
+        return
+    path = DIR / "intraday_real.csv"
+    cols = ["date", "bot", "trades", "sig_pnl", "fill_pnl"]
+    rows = []
+    if path.exists():
+        with open(path, newline="", encoding="utf-8") as f:
+            rows = [r for r in csv.DictReader(f) if r["date"] != day]
+    trips = round_trips(day)
+    for bot, cfg in bots.BOTS.items():
+        if "watchlist" not in cfg:
+            continue                    # bots without intraday trading
+        s = summary([t for t in trips if t["bot"] == bot])
+        rows.append({"date": day, "bot": bot, "trades": s["trades"],
+                     "sig_pnl": f"{s['sig_pnl']:.2f}", "fill_pnl": f"{s['pnl']:.2f}"})
+        print(f"{day} {bot}: {s['trades']} intraday trades, {s['sig_pnl']:+.2f} at the prices seen")
+    rows.sort(key=lambda r: (r["date"], r["bot"]))
+    with open(path, "w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=cols)
+        w.writeheader()
+        w.writerows(rows)
+
+
 def main():
+    if len(sys.argv) > 1 and sys.argv[1] == "--record":
+        record(sys.argv[2] if len(sys.argv) > 2 else dt.datetime.now(NY).date().isoformat())
+        return
     day = sys.argv[1] if len(sys.argv) > 1 else dt.datetime.now(NY).date().isoformat()
     trips = round_trips(day)
     if not trips:

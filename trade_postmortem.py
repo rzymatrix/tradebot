@@ -29,7 +29,7 @@ def load_fills(day):
     with open(HERE / "fills_ledger.csv", newline="", encoding="utf-8") as f:
         for r in csv.DictReader(f):
             t = dt.datetime.fromisoformat(r["time"])
-            if t.astimezone(NY).date() == day:
+            if t.astimezone(NY).date() == day and r["strategy"] != "park":   # index-fund parking isn't a trade
                 r["t"] = t
                 r["shares"] = float(r["shares"])
                 r["price"] = float(r["price"])

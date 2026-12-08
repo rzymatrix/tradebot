@@ -26,6 +26,7 @@ BOTS = {
     "main": {
         "label": "Main",
         "capital": 100_000.0,
+        "start": "2026-12-07",         # first day of this book (benchmark in the daily report)
         "swing_ref": "pst-", "intraday_ref": "pim-",
         "swing_client": 7, "intraday_client": 8,
         "watchlist": "watchlist.json",
@@ -34,13 +35,17 @@ BOTS = {
         "config": "config.json",
         "swing_overrides": {},
         "intraday_overrides": {},
-        "allow_cash_posture": False,   # cash/defensive posture -> no new buys
+        "allow_cash_posture": False,   # cash/defensive posture -> no new INTRADAY buys (swing: market_switch.py)
         "min_exposure_pct": 0,
         "need_watchlist": True,        # no intraday buys until today's market check exists
+        "swing_entries": "watchlist",  # breakout candidates from the hourly analysis (the comparison bot)
+        "extra_refs": {"park": "ppk-"},   # index-fund parking (parking.py)
+        "park_reserve": 0.10,          # cash kept free of the index fund (intraday trades)
     },
     "risky": {
         "label": "Risky",
         "capital": 100_000.0,
+        "start": "2026-12-07",
         "swing_ref": "rst-", "intraday_ref": "rim-",
         "swing_client": 17, "intraday_client": 18,
         "watchlist": "watchlist_risky.json",
@@ -62,31 +67,70 @@ BOTS = {
         "allow_cash_posture": True,    # keeps buying on cash/defensive days...
         "min_exposure_pct": 30,        # ...with at least 30% of the book allowed in stocks
         "need_watchlist": False,
+        # swing money trades "dip in a leader" (strategies/dip_in_leader.py) through tournament.py:
+        # market-on-close buys, stop on a daily close 3x ATR below, sold after 20 trading days.
+        # trader_ibkr.py places no new breakout entries for it (it still manages old ones).
+        "swing_entries": "dip_in_leader",
+        "dip_position_pct": 0.10,      # each dip position = 10% of the book (x0.5 below SPY's 200dma)
+        "extra_refs": {"dip": "rdl-", "park": "rpk-"},
+        "park_reserve": 0.20,
     },
     # Strategy tournament (tournament.py): real paper orders of the strategies that earned them,
     # market-on-close, tagged lab-<strategy>-. Not run by trader_ibkr.py / intraday_momentum.py.
     "lab": {
         "label": "Lab",
         "capital": 100_000.0,
+        "start": "2026-12-09",
         "swing_ref": "lab-", "intraday_ref": "lbi-",
         "equity_log": "equity_log_lab.csv",
     },
 }
 
 
+# Idle cash goes into this equal-weight S&P 500 fund while SPY is above its 200-day average
+# (parking.py). It isn't counted as "invested" when the bots check their exposure limits.
+PARK_SYMBOL = "RSP"
+
+# Intraday trades run at a fraction of their size until the rules show a profit at the prices the
+# bot saw (signal_pnl.py, recorded nightly in intraday_real.csv) over this many trading days.
+INTRADAY_PROBATION = {"since": "2026-12-09", "days": 20, "factor": 0.5}
+
+
 def bot_for_ref(ref):
-    """(bot name, 'swing'/'intraday') for an orderRef, or (None, None) if no bot placed it."""
+    """(bot name, 'swing'/'intraday'/'dip'/'park') for an orderRef, or (None, None)."""
     ref = ref or ""
     for name, b in BOTS.items():
         if ref.startswith(b["swing_ref"]):
             return name, "swing"
         if ref.startswith(b["intraday_ref"]):
             return name, "intraday"
+        for kind, prefix in b.get("extra_refs", {}).items():
+            if ref.startswith(prefix):
+                return name, kind
     return None, None
 
 
 def all_refs():
-    return tuple(r for b in BOTS.values() for r in (b["swing_ref"], b["intraday_ref"]))
+    return tuple(r for b in BOTS.values()
+                 for r in (b["swing_ref"], b["intraday_ref"], *b.get("extra_refs", {}).values()))
+
+
+def intraday_size_factor(bot, log=None):
+    """1.0, or INTRADAY_PROBATION["factor"] until the bot's intraday trades made money at the
+    prices it saw over INTRADAY_PROBATION["days"] trading days since INTRADAY_PROBATION["since"]."""
+    p = INTRADAY_PROBATION
+    path = HERE / "intraday_real.csv"
+    rows = []
+    if path.exists():
+        with path.open(newline="", encoding="utf-8") as f:
+            rows = [r for r in csv.DictReader(f) if r["bot"] == bot and r["date"] >= p["since"]]
+    pnl = sum(float(r["sig_pnl"]) for r in rows)
+    if len(rows) >= p["days"] and pnl > 0:
+        return 1.0
+    if log:
+        log(f"Intraday size x{p['factor']}: probation since {p['since']}, {len(rows)}/{p['days']} days "
+            f"recorded, {pnl:+.2f} at the prices the bot saw")
+    return p["factor"]
 
 
 # ---------------------------------------------------------------- ledger
@@ -177,6 +221,11 @@ class Book:
 
     def positions(self):
         return {s: q for s, q in self.qty.items() if q}
+
+    def invested(self, prices):
+        """Market value of the stocks, without the index-fund parking (PARK_SYMBOL)."""
+        return sum(q * prices.get(s, self.avg.get(s, 0.0)) for s, q in self.positions().items()
+                   if s != PARK_SYMBOL)
 
     def market_value(self, prices):
         return sum(q * prices.get(s, self.avg.get(s, 0.0)) for s, q in self.positions().items())

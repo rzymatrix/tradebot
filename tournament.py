@@ -7,6 +7,9 @@ yours to change - the lab and the critic can't) move strategies between:
   virtual  tracked only, no orders
   live     also places real paper orders from the "lab" book (bots.py), market-on-close
   off      no longer tracked (a changed version can come back under a new name)
+  assigned trades a bot's own swing money (bots.py "swing_entries"; your decision): dip_in_leader
+           trades the risky book. Bad results -> "paused" (no new buys) without the critic;
+           resuming needs the same evidence as a promotion and the critic's approval.
 Promotions to live need the critic's approval (Claude, in the nightly lab session); demotions and
 switch-offs apply at once.
 
@@ -182,11 +185,19 @@ def save_state(state):
 
 def register(state, strategies, today, log=print):
     for name in strategies:
+        s = state["strategies"].get(name)
+        book = assigned_book(name)
+        if s and book and s["status"] == "virtual" and not s.get("was_paused"):
+            s["status"], s["since"] = "assigned", today
+            s["history"].append(f"{today} assigned to the {book} book (your decision in bots.py)")
+            log(f"{name}: now trades the {book} book's swing money")
         if name not in state["strategies"]:
             state["strategies"][name] = {"status": "virtual", "joined": today, "since": today,
                                          "cash": BOOK, "positions": {}, "peak": BOOK,
                                          "max_dd_pct": 0.0, "history": [f"{today} joined (virtual)"]}
             log(f"{name}: joined the tournament (virtual)")
+            if assigned_book(name):
+                register(state, [name], today, log)
 
 
 def read_trades():
@@ -258,7 +269,7 @@ def cmd_day(force=False, dry=False):
                 why = f"closed below the stop {p['stop']:.2f}"
             if why:
                 actions.append({"date": today, "strategy": name, "side": "SELL", "symbol": sym,
-                                "seen": price, "why": why, "live": s["status"] == "live"})
+                                "seen": price, "why": why, "live": trades_real(name, s)})
         # entries: best signals for the free slots
         free = m["max_positions"] - len(s["positions"])
         if free <= 0:
@@ -282,24 +293,46 @@ def cmd_day(force=False, dry=False):
             actions.append({"date": today, "strategy": name, "side": "BUY", "symbol": sym,
                             "seen": price, "why": why, "atr": atr20(px, sym),
                             "slots": m["max_positions"], "stop_atr": m.get("stop_atr", 0),
-                            "live": s["status"] == "live"})
+                            "live": trades_real(name, s)})
             free -= 1
     for a in actions:
         print(f"{a['strategy']}: {a['side']} {a['symbol']} near {a['seen']:.2f}"
-              f"{' (LIVE)' if a['live'] else ''} - {a['why']}")
+              f"{' (real orders)' if a['live'] else ''} - {a['why']}")
     if not actions:
         print("No signals or exits today.")
     if dry:
+        place_live([a for a in actions if a["live"] or a["side"] == "SELL"], today, state, dry=True)
         return 0
     state["pending"] = [a for a in state.get("pending", []) if a["date"] != today] + actions
     state["last_day"] = today
     save_state(state)
-    live = [a for a in actions if a["live"]]
-    if live:
-        place_live(live, today)
-    if live or any(s["status"] == "live" for s in state["strategies"].values()):
+    # real orders: buys of strategies that trade real money; every exit (place_live checks
+    # whether the strategy really holds the stock), and sells of real shares it no longer tracks
+    real = [a for a in actions if a["live"] or a["side"] == "SELL"]
+    place_live(real, today, state)
+    if any(a["live"] for a in actions) or any(s["status"] == "live" for s in state["strategies"].values()):
         log_lab_equity(today)
     return 0
+
+
+def assigned_book(name):
+    """The bot whose swing money this strategy trades (bots.py "swing_entries"), else None."""
+    import bots
+    return next((b for b, cfg in bots.BOTS.items() if cfg.get("swing_entries") == name), None)
+
+
+def trades_real(name, s):
+    """Does this strategy buy with real paper orders: "assigned" (a bot's book) or "live" (Lab)?"""
+    return s["status"] in ("assigned", "live")
+
+
+def real_prefix(name):
+    """(book, orderRef prefix) of a strategy's real orders."""
+    import bots
+    book = assigned_book(name)
+    if book:
+        return book, bots.BOTS[book]["extra_refs"]["dip"]
+    return "lab", f"{REF}{name[:12]}-"
 
 
 def connect():
@@ -313,42 +346,86 @@ def connect():
     return ib, accounts[0]
 
 
-def place_live(actions, today):
-    """Market-on-close paper orders for the live strategies, from the lab book (bots.py)."""
+def place_live(actions, today, state, dry=False):
+    """Market-on-close paper orders. A strategy assigned to a bot (bots.py "swing_entries")
+    trades from that bot's book; live tournament strategies trade from the Lab book. Sizes shrink
+    by half while SPY is below its 200-day average (market_switch.py)."""
     import bots
+    from market_switch import spy_switch
     from ib_async import Order, Stock
+    switch = spy_switch()
+    factor = switch["factor"]
     ib, account = connect()
     try:
         ledger = bots.sync_ledger(ib, dry_run=True, log=lambda m: None)
-        book = bots.Book("lab", ledger)
+        prices = bots.account_prices(ib, account)
+        books = {n: bots.Book(n, ledger) for n in bots.BOTS}
         taken = {p.contract.symbol for p in ib.positions(account) if p.position} | \
                 {t.contract.symbol for t in ib.openTrades() if not t.isDone()}
-        invested = sum(q * book.avg.get(s, 0) for s, q in book.positions().items())
-        cap = LIMITS["max_live"] * LIMITS["live_alloc"]
-        for a in actions:
+
+        def held_by(name):
+            """{IBKR symbol: shares} this strategy's own real orders hold."""
+            book, prefix = real_prefix(name)
+            out = {}
+            for r in ledger:
+                if r["bot"] == book and r["order_ref"].startswith(prefix):
+                    out[r["symbol"]] = out.get(r["symbol"], 0.0) + float(r["shares"]) * (1 if r["side"] == "BUY" else -1)
+            return {k: min(v, books[book].positions().get(k, 0)) for k, v in out.items() if v > 1e-9}
+
+        # real shares a strategy no longer tracks (no virtual position, no buy pending) are sold
+        orders = list(actions)
+        sells = {(a["strategy"], a["symbol"]) for a in actions if a["side"] == "SELL"}
+        for name, s in state["strategies"].items():
+            tracked = set(s["positions"]) | {a["symbol"] for a in state.get("pending", [])
+                                             if a["strategy"] == name and a["side"] == "BUY"}
+            for sym_ib in held_by(name):
+                sym = sym_ib.replace(" ", "-")
+                if sym not in tracked and (name, sym) not in sells:
+                    orders.append({"strategy": name, "side": "SELL", "symbol": sym, "seen": 0,
+                                   "why": "real shares the strategy no longer tracks"})
+
+        used = {}       # real money per strategy, at cost
+        added_lab = 0.0
+        for a in orders:
+            book, prefix = real_prefix(a["strategy"])
             sym_ib = a["symbol"].replace("-", " ")
-            code = a["strategy"][:12]
+            holding = held_by(a["strategy"])
             if a["side"] == "SELL":
-                # only the shares this strategy's own orders bought
-                own = [r for r in ledger if r["bot"] == "lab" and r["symbol"] == sym_ib
-                       and r["order_ref"].startswith(f"{REF}{code}-")]
-                qty = sum(float(r["shares"]) * (1 if r["side"] == "BUY" else -1) for r in own)
-                qty = min(qty, book.positions().get(sym_ib, 0))
+                qty = holding.get(sym_ib, 0)
                 if qty <= 0:
-                    print(f"{a['symbol']}: live exit but the lab book holds none of {a['strategy']}'s - skipped")
-                    continue
-                ref = f"{REF}{code}-x-{sym_ib}"
+                    continue            # a virtual-only position
+                ref = f"{prefix}x-{sym_ib}"
             else:
                 if sym_ib in taken:
-                    print(f"{a['symbol']}: held or ordered by another bot - live buy skipped")
+                    print(f"{a['symbol']}: held or ordered already (this or another bot) - real buy skipped")
                     continue
-                per = min(LIMITS["max_position"], LIMITS["live_alloc"] / max(1, a.get("slots", 10)))
+                b = books[book]
+                if a["strategy"] not in used:
+                    used[a["strategy"]] = sum(q * b.avg.get(k, 0) for k, q in holding.items())
+                if book == "lab":
+                    per = min(LIMITS["max_position"], LIMITS["live_alloc"] / max(1, a.get("slots", 10))) * factor
+                    cap = LIMITS["live_alloc"] * factor
+                    if b.invested(prices) + added_lab + per > LIMITS["max_live"] * LIMITS["live_alloc"]:
+                        print(f"{a['symbol']}: the Lab book is full - real buy skipped")
+                        continue
+                else:
+                    cfg = bots.BOTS[book]
+                    eq = b.equity(prices)
+                    per = min(eq * cfg.get("dip_position_pct", 0.10) * factor,
+                              eq * cfg.get("swing_overrides", {}).get("max_position_pct", 0.25))
+                    cap = eq * cfg.get("dip_position_pct", 0.10) * a.get("slots", 10) * factor
                 qty = math.floor(per / a["seen"])
-                if qty < 1 or invested + qty * a["seen"] > cap:
-                    print(f"{a['symbol']}: no room in the lab book - live buy skipped")
+                if qty < 1 or used[a["strategy"]] + qty * a["seen"] > cap + 1:
+                    print(f"{a['symbol']}: no room for {a['strategy']} in the {book} book - real buy skipped")
                     continue
-                invested += qty * a["seen"]
-                ref = f"{REF}{code}-{today}-{sym_ib}"
+                used[a["strategy"]] += qty * a["seen"]
+                added_lab += qty * a["seen"] if book == "lab" else 0.0
+                ref = f"{prefix}{today}-{sym_ib}"
+            if dry:
+                print(f"{a['symbol']}: would place REAL {a['side']} {qty:g} market-on-close, {book} book "
+                      f"({ref}, ${qty * (a['seen'] or 0):,.0f}) - {a['why']}")
+                taken.add(sym_ib)
+                continue
             contract = Stock(sym_ib, "SMART", "USD")
             if not ib.qualifyContracts(contract):
                 print(f"{a['symbol']}: unknown at IBKR - skipped")
@@ -360,7 +437,9 @@ def place_live(actions, today):
                 ib.sleep(1)
                 if t.orderStatus.status in ("PreSubmitted", "Submitted", "Filled"):
                     break
-            print(f"{a['symbol']}: LIVE {a['side']} {qty} market-on-close ({ref}) - {t.orderStatus.status}")
+            taken.add(sym_ib)
+            print(f"{a['symbol']}: REAL {a['side']} {qty:g} market-on-close, {book} book ({ref}) - "
+                  f"{t.orderStatus.status} - {a['why']}")
     finally:
         ib.disconnect()
 
@@ -464,6 +543,22 @@ def cmd_decide():
     for name, s in state["strategies"].items():
         st = stats(name, s, trades)
         ev = {k: (round(v, 3) if isinstance(v, float) else v) for k, v in st.items()}
+        if s["status"] == "assigned":            # a bot's swing money (bots.py): pause on bad results
+            if st["trades"] >= LIMITS["demote_window"] and st["last_avg_pct"] < 0:
+                moves.append({"strategy": name, "from": "assigned", "to": "paused", "evidence": ev,
+                              "why": f"last {LIMITS['demote_window']} trades averaged {st['last_avg_pct']:+.2f}%"})
+            elif st["max_dd_pct"] > LIMITS["max_drawdown_pct"]:
+                moves.append({"strategy": name, "from": "assigned", "to": "paused", "evidence": ev,
+                              "why": f"drawdown {st['max_dd_pct']:.1f}% > {LIMITS['max_drawdown_pct']}%"})
+            continue
+        if s["status"] == "paused":              # resumes like a promotion (needs the critic)
+            if st["trades"] >= LIMITS["off_min_trades"] and st["avg_pct"] < 0:
+                moves.append({"strategy": name, "from": "paused", "to": "off", "evidence": ev,
+                              "why": f"{st['trades']} trades averaging {st['avg_pct']:+.2f}%"})
+            elif st["last_avg_pct"] >= LIMITS["promote_min_avg_pct"] and st["max_dd_pct"] <= LIMITS["max_drawdown_pct"]:
+                moves.append({"strategy": name, "from": "paused", "to": "assigned", "evidence": ev,
+                              "why": f"last trades averaged {st['last_avg_pct']:+.2f}% again"})
+            continue
         if s["status"] == "live":
             if st["trades"] >= LIMITS["demote_window"] and st["last_avg_pct"] < 0:
                 moves.append({"strategy": name, "from": "live", "to": "virtual", "evidence": ev,
@@ -510,11 +605,13 @@ def cmd_apply():
         s = state["strategies"].get(m["strategy"])
         if not s or s["status"] != m["from"]:
             continue
-        if m["to"] == "live" and m["strategy"] not in approved:
+        if m["to"] in ("live", "assigned") and m["strategy"] not in approved:
             done.append(f"{m['strategy']}: promotion to live NOT applied "
                         f"({'critic did not run' if critic is None else 'critic did not approve'})")
             continue
         s["status"], s["since"] = m["to"], p["date"]
+        if m["to"] == "paused":
+            s["was_paused"] = True
         s["history"].append(f"{p['date']} {m['from']} -> {m['to']}: {m['why']}")
         done.append(f"{m['strategy']}: {m['from']} -> {m['to']} ({m['why']})")
     save_state(state)

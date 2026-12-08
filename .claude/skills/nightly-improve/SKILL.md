@@ -31,6 +31,14 @@ matched the price 15 minutes earlier). The bot decides on current Yahoo prices, 
 intraday trades is distorted. The backtest fills at the next real bar, with commission and
 slippage. Use it to judge rules. Use the paper trades only for ideas.
 
+## Held-out days and confirmation (against fitting noise)
+
+- `backtest.py` shows only the **tuning days**: the newest 15 trading days are held out. The gate
+  checks a change on them last and only says pass or fail. Don't try to work out or tune to them.
+- A kept change must be **confirmed** on 10 new live trading days (`watch`) before another one can
+  be kept. While one is waiting, the nightly run doesn't start you at all. If you are started and
+  `python improve_gate.py status` says a change is waiting, run `watch`, then `finish`, and stop.
+
 ## Steps
 
 1. **Watch.** Run `python improve_gate.py watch`. It checks the last kept change on the days since it
@@ -41,7 +49,8 @@ slippage. Use it to judge rules. Use the paper trades only for ideas.
    - `lessons/LESSONS.md`,
    - the newest `lessons/review-*.md`,
    - `lessons/trade_journal.csv`,
-   - `lessons/improve/history.jsonl`: earlier kept, rejected and undone ideas. Don't retry a
+   - `improve_data/history.jsonl` (or `python improve_gate.py history`): earlier kept, rejected,
+     undone and confirmed ideas. Don't retry a
      rejected idea unless you have a new reason.
    - `strategy_intraday.py`.
 

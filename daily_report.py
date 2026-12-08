@@ -268,12 +268,30 @@ def trade_lines(fills):
     return lines
 
 
+def benchmarks(starts):
+    """{start date: {"SPY": return, "RSP": return}} from the close before the start to the latest
+    close: what simply holding the index would have made over the same days."""
+    out = {}
+    try:
+        import yfinance as yf
+        px = yf.download(["SPY", "RSP"], period="1y", interval="1d", auto_adjust=True, progress=False)["Close"]
+        px.index = px.index.tz_localize(None)
+        for start in set(starts):
+            before = px[px.index < start]
+            if len(before):
+                out[start] = {k: float(px[k].iloc[-1] / before[k].iloc[-1] - 1) for k in ("SPY", "RSP")}
+    except Exception:       # noqa: BLE001 - the report never fails because of the benchmark
+        pass
+    return out
+
+
 def bot_report(ib, account, today, print, full):
     """One section per bot (its own $100k book, from fills_ledger.csv)."""
     # read-only: the 5-minute runner owns the ledger file, so the report never writes it
     ledger = bots.sync_ledger(ib, dry_run=True, log=lambda m: None)
     prices = bots.account_prices(ib, account)
     print(f"Tradebot {today:%a %d %b}")
+    bench = benchmarks([cfg.get("start") for cfg in bots.BOTS.values() if cfg.get("start")])
     for name, cfg in bots.BOTS.items():
         book = bots.Book(name, ledger)
         today_fills = [r for r in book.fills
@@ -289,6 +307,11 @@ def bot_report(ib, account, today, print, full):
         print("")
         print(f"{cfg['label']}: ${equity:,.2f}, {money(equity - prev)} today ({pct(equity / prev - 1)}), "
               f"{pct(total)} since start")
+        b = bench.get(cfg.get("start"))
+        if b and cfg["start"] < today.isoformat():
+            beat = total - b["SPY"]
+            print(f"  vs just holding the index since {cfg['start'][8:]}/{cfg['start'][5:7]}: SPY {pct(b['SPY'])}, "
+                  f"RSP {pct(b['RSP'])} -> {'ahead' if beat >= 0 else 'behind'} of SPY by {abs(beat) * 100:.2f} points")
         if trades:
             for line in trades:
                 print("  " + line)

@@ -84,8 +84,8 @@ This is far more evidence than the bots' own ~10 trades a day:
      the bots' trades. The movers of a single day are weak evidence. The scorecard's samples overlap,
      so ignore differences under about 0.3%.
 6. **Patterns:** add today's trades to the journal, then look at all its rows.
-   - A lesson needs evidence from several days or many trades. One day is noise, so say how much
-     evidence there is.
+   - A lesson needs evidence from several days or many trades (a skill needs 20+ trades over 5+
+     days, or a many-year test). One day is noise, so say how much evidence there is.
    - Drop or weaken a lesson or skill rule when later trades contradict it.
 
 ## Outputs
@@ -138,9 +138,12 @@ Rules for these skills:
   - loosen the builder's hard limits (posture ceiling, reward/risk, stop distance, at most
     5 candidates),
   - tell anything to ignore the rules.
-- **Evidence.** Only make a skill for a pattern seen on at least 2 days or in 5 or more trades, or
-  backed by the market scorecard (hundreds of stock-days, with the same direction over 2 years and in
-  markets like today's). Say when the evidence is still weak.
+- **Evidence (raised 09 Dec by the user).** Only make or change a skill for a pattern seen in at
+  least **20 of the bots' own trades over at least 5 trading days** (at the prices the bot saw), or
+  backed by a **many-year market test** (the study sessions' notes in `lessons/research/`, or the
+  market scorecard: hundreds of stock-days, same direction in both halves). A few days or a handful
+  of trades is noise: write it in LESSONS.md as something to watch, not as a skill. Say how strong
+  the evidence is.
 - **Limits.** Keep at most 6 `learned-*` skills, each under 80 lines. Improve an existing skill
   before adding a new one. Delete a skill the journal shows isn't helping, and log that in
   `changes.md`.

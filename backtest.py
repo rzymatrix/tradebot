@@ -41,6 +41,9 @@ SLIPPAGE = 0.0002         # per side
 CEILING = {"main": 50.0, "risky": 30.0}   # % of the book in intraday positions (typical live values)
 
 
+HOLDOUT_DAYS = 15         # newest trading days kept out of the tuning (improve_gate.py)
+
+
 def universe():
     import intraday_momentum as im
     return list(im.DEFAULTS["intraday_universe"])
@@ -237,15 +240,26 @@ def run(strategy_path=None, start=None, update=True, quiet=False):
         days = sorted({t.date() for b in bars.values() for t in b.index
                        if not start or t.date() >= dt.date.fromisoformat(start)})
         half = len(days) // 2
-        first, second = set(days[:half]), set(days[half:])
+
+        def part(ds):
+            keep = set(ds)
+            return metrics([t for t in trades if dt.date.fromisoformat(t["day"]) in keep], day_pnl, list(ds))
+
+        # the newest HOLDOUT_DAYS are kept out of the tuning: improve_gate.py checks a change on
+        # them last, and the command line below never shows them
+        dev, hold = (days[:-HOLDOUT_DAYS], days[-HOLDOUT_DAYS:]) if len(days) >= 3 * HOLDOUT_DAYS else (days, [])
+        dh = len(dev) // 2
         out[bot] = {
             "all": metrics(trades, day_pnl, days),
-            "first_half": metrics([t for t in trades if dt.date.fromisoformat(t["day"]) in first],
-                                  day_pnl, days[:half]),
-            "second_half": metrics([t for t in trades if dt.date.fromisoformat(t["day"]) in second],
-                                   day_pnl, days[half:]),
+            "first_half": part(days[:half]),
+            "second_half": part(days[half:]),
+            "dev": part(dev), "dev_first": part(dev[:dh]), "dev_second": part(dev[dh:]),
+            "holdout": part(hold),
             "period": f"{days[0]} to {days[-1]}" if days else "no data",
+            "dev_period": f"{dev[0]} to {dev[-1]}" if dev else "no data",
+            "holdout_start": str(hold[0]) if hold else None,
             "trades": trades,
+            "dev_trades": [t for t in trades if dt.date.fromisoformat(t["day"]) in set(dev)],
         }
     return out
 
@@ -260,19 +274,24 @@ def main():
     args = ap.parse_args()
     res = run(args.strategy, args.start, update=not args.no_update)
     print(f"Strategy {res['strategy']}")
+    print(f"(The newest {HOLDOUT_DAYS} trading days are held out for improve_gate.py's final check "
+          "and not shown here.)")
     for bot in ("main", "risky"):
         r = res[bot]
-        print(f"\n{bot} ({r['period']}):")
-        for part in ("all", "first_half", "second_half"):
+        print(f"\n{bot} ({r['dev_period']}):")
+        for part in ("dev", "dev_first", "dev_second"):
             m = r[part]
             print(f"  {part:11s} {m['trades']:4d} trades, P&L {m['pnl']:+10.2f}, win {m['win_rate']:5.1f}%, "
                   f"avg {m['avg_trade']:+7.2f}, profit factor {m['profit_factor']:5.2f}, "
                   f"max drawdown {m['max_drawdown']:8.2f}")
         if args.trades:
-            for t in r["trades"]:
+            for t in r["dev_trades"]:
                 print(f"    {t['day']} {t['symbol']:5s} {t['in_time']}-{t['out_time']} {t['qty']:4d} sh "
                       f"{t['entry']:.2f} -> {t['exit']:.2f} {t['pnl']:+8.2f} ({t['why'][:40]})")
     if args.json:
+        for bot in ("main", "risky"):
+            for k in ("all", "first_half", "second_half", "holdout", "trades", "holdout_start", "period"):
+                res[bot].pop(k, None)
         Path(args.json).write_text(json.dumps(res, indent=1, default=str), encoding="utf-8")
     return 0
 
