@@ -130,6 +130,21 @@ def main():
                          f"would have made {(close - t['entry']) * t['shares']:+.2f})")
         print(line)
 
+    # IBKR paper fills use 15-minute-old prices; this is what the intraday trades made at the
+    # prices the bot actually acted on (the honest number for judging the intraday rules)
+    print("\n== Intraday trades at the prices the bot saw ==")
+    try:
+        import signal_pnl
+        import contextlib
+        import io
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            sys.argv = [sys.argv[0], day.isoformat()]
+            signal_pnl.main()
+        print(buf.getvalue().rstrip())
+    except Exception as e:
+        print(f"not available: {e}")
+
     print(f"\n== Still open ({len(still_open)}) ==")
     for l in still_open:
         line = f"{l['bot']}/{l['strategy']} {l['symbol']}: {l['shares']:g} sh in at {l['price']:.2f} ({kyiv(l['t'])})"

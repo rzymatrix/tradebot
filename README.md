@@ -82,7 +82,8 @@ not counted in either book. The daily Telegram report shows both bots.
    by it. `python improve_gate.py history` / `undo` / `restore-baseline` (the 07 Dec rules,
    tag `baseline-2026-12-07`; plain copies in `versions/`).
    Note: the IBKR paper account fills with 15-minute-delayed prices, so intraday paper P&L is
-   distorted; the backtest is the honest measure.
+   distorted; the backtest is the honest measure. The daily report and the review also show the
+   intraday P&L at the prices the bot actually acted on (`signal_pnl.py`).
 
 6. **Study sessions (`run_study.ps1`)** - 1 hour at 01:45 Kyiv after each trading day
    (`PaperTraderStudy`) and 3 hours on Saturday and Sunday at 06:00 Kyiv (`PaperTraderStudyWeekend`).
@@ -120,6 +121,7 @@ runner finds none running. After that, don't start Gateway by hand.
 | `study_tools.py`, `research_lib.py` | The study sessions' sandbox: checks and runs research scripts; read-only data helpers |
 | `market_study.py`, `insider_buys.py` | Read-only nightly market study (S&P 500 movers, conditions, setup scorecard) and SEC insider purchases |
 | `trade_postmortem.py` | Read-only: what each trade did while open and after the exit (Yahoo prices) |
+| `signal_pnl.py` | Read-only: intraday P&L at the prices the bot saw (paper fills use 15-minute-old prices); a line in the daily report |
 | `setup_schedule.ps1` | Creates the Windows scheduled tasks |
 | `trader.py` | Older Alpaca paper version |
 

@@ -294,6 +294,13 @@ def bot_report(ib, account, today, print, full):
                 print("  " + line)
             if any(r["side"] == "SELL" for r in today_fills):
                 print(f"  Realized today: {money(realized_today)}")
+            try:        # paper fills use 15-minute-old prices: show the honest intraday number too
+                import signal_pnl
+                line = signal_pnl.report_line(signal_pnl.round_trips(today.isoformat(), name))
+                if line:
+                    print(line)
+            except Exception as e:
+                print(f"  (intraday P&L at the prices seen not available: {e})")
         else:
             print("  No trades today")
         print("  Holding: " + (", ".join(held) if held else "none"))

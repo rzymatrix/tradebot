@@ -27,7 +27,11 @@ Read `lessons/LESSONS.md`, `lessons/trade_journal.csv`, `lessons/changes.md` and
 skills first: they hold what you learned before. Then read:
 - `python trade_postmortem.py <today>` output: for each trade, the best and worst point while it
   was open and what the stock did after the exit; for each candidate not bought, whether it reached
-  its entry. **This is your main evidence.**
+  its entry. **This is your main evidence.** Its section "Intraday trades at the prices the bot
+  saw" prices each intraday trade at the 5-minute closes the bot acted on. IBKR's paper fills use
+  15-minute-old prices, so judge the intraday rules (wins, losses, P&L, lessons) by that section,
+  not by the paper fills. Use its numbers for the journal's intraday `pnl`/`pnl_pct` and say so in
+  the message's Result line (e.g. "risky intraday -$60 at real prices, +$213 on paper fills").
 - `logs/intraday-<today>.log`: every 5-minute run. It shows why each buy and exit happened (the
   "above VWAP & EMA20", "below VWAP or EMA20" lines), skips, problems and alerts.
 - `logs/<today>.log`: the hourly market analysis. It shows the posture, the candidates and why
