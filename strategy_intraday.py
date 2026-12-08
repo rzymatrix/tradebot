@@ -19,13 +19,15 @@ Rules for this file (improve_gate.py checks them):
 
 Baseline (07 Dec 2026): buy when a bar closes back above both VWAP and EMA20 on volume >= the bot's
 volume multiple; sell when a bar closes below VWAP or EMA20; stop = entry - 1.5 x ATR(14).
+auto-2026-12-09: no new entries on signal bars from 12:00 NY, and none closing >0.5% above VWAP
+  (afternoon entries and chases made nearly all of the 60-day backtest loss, both halves).
 """
 import math
 
 import numpy as np
 import pandas as pd
 
-VERSION = "baseline-2026-12-07"
+VERSION = "auto-2026-12-09"
 
 # Tunable numbers for the rules below. The bot's own settings (bots.py / config) such as
 # intraday_volume_mult and intraday_stop_atr arrive in `cfg`.
@@ -34,6 +36,8 @@ PARAMS = {
     "atr_len": 14,
     "avg_volume_bars": 20,
     "entry_limit_pct": 0.003,       # buy limit this far above the signal bar's close
+    "last_entry_bar": "12:00",      # no new entries on signal bars at or after this NY time
+    "max_above_vwap_pct": 0.005,    # skip signals closing more than this far above VWAP (chasing)
 }
 
 
@@ -79,7 +83,9 @@ def is_buy(v, cfg):
     above_now = v["close"] > v["vwap"] and v["close"] > v["ema"]
     above_before = v["prev_close"] > v["prev_vwap"] and v["prev_close"] > v["prev_ema"]
     vol_ok = v["avg_volume"] > 0 and v["volume"] >= cfg["intraday_volume_mult"] * v["avg_volume"]
-    return above_now and not above_before and vol_ok
+    early = v["bar_time"] < PARAMS["last_entry_bar"]
+    not_chasing = v["close"] <= v["vwap"] * (1 + PARAMS["max_above_vwap_pct"])
+    return above_now and not above_before and vol_ok and early and not_chasing
 
 
 def entry_limit(v, cfg):
