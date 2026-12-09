@@ -136,6 +136,8 @@ books keep their own shares, and it never counts as "invested" for the exposure 
      `"swing_entries"`, your decision): dip_in_leader trades the risky book (orders `rdl-`). If its
      last 20 trades average below 0 or its drawdown passes 15% it is **paused** (no new buys); it
      resumes only with the critic's approval.
+     `dip_in_leader_rs90.py` is the same rule limited to the RS top 10% (the 09 Dec study's
+     suggestion), running virtually beside it so you can compare before choosing it in `bots.py`.
    - **Critic:** the lab session first checks every proposed promotion (too few trades, one lucky
      trade, results far from the backtest, bugs) and must approve it; demotions need no approval.
    - The record is in `tournament_data/` (Claude can read it but not change it); the scoreboard and
