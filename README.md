@@ -35,7 +35,7 @@ books keep their own shares, and it never counts as "invested" for the exposure 
 
 ## How it works
 
-1. **Market analysis (`run_daily.ps1`, weekdays 16:35, 18:35 and 20:35 Kyiv; 9:35 New York first)**
+1. **Market analysis (`run_daily.ps1`, weekdays 16:35 Kyiv / 9:35 New York, then hourly until 22:35)**
    Claude Code runs the `paper-watchlist-builder` skill (`.claude/skills/`), which uses the
    [tradermonty/claude-trading-skills](https://github.com/tradermonty/claude-trading-skills) skills
    (distribution days, follow-through day, breadth, uptrend, market top, macro regime, sectors,
@@ -46,7 +46,7 @@ books keep their own shares, and it never counts as "invested" for the exposure 
      target), stops raised to breakeven at +1R, stale entries cancelled; sized by the market switch.
      For risky it only manages old breakout positions (its swing money trades dip in a leader).
    - `intraday_momentum.py` - intraday momentum on 5-minute bars (VWAP + 20-bar EMA + volume),
-     protective stops, flat before the close. Follows the latest market posture (updated 3 times a day) for new buys.
+     protective stops, flat before the close. Follows the latest market posture (updated hourly) for new buys.
    - **~20 minutes before the close (`run_tournament.ps1`)**: `tournament.py day` (the strategies,
      including risky's dip-in-a-leader orders) and `parking.py` (idle cash into RSP or SGOV Treasury bills).
 0. **Pre-market check (`run_precheck.ps1`, 10 minutes before the US open)** - `health_check.py` checks

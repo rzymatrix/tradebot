@@ -1,6 +1,6 @@
 ---
 name: paper-watchlist-builder
-description: Each trading day (3 times during the US session: 16:35, 18:35 and 20:35 Kyiv), run the tradermonty market-analysis and screening skills and write watchlist.json (main bot) and watchlist_risky.json (risky bot) for the IBKR paper trading bots (trader_ibkr.py). Use when asked to build today's watchlist or when run by the hourly schedule.
+description: Each trading day (hourly during the US session, 16:35-22:35 Kyiv), run the tradermonty market-analysis and screening skills and write watchlist.json (main bot) and watchlist_risky.json (risky bot) for the IBKR paper trading bots (trader_ibkr.py). Use when asked to build today's watchlist or when run by the hourly schedule.
 ---
 
 # Paper Watchlist Builder

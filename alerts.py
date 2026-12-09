@@ -105,7 +105,7 @@ def analysis_problems(text, today):
 
 
 def watchlist_age_problem(now):
-    """Checked by every 5-minute run: the market analysis (every 2 hours) must refresh the watchlists. Catches an
+    """Checked by every 5-minute run: the hourly market analysis must refresh the watchlists. Catches an
     analysis that hangs or never runs (on 07 Dec 20:35 it hung and Windows killed it silently)."""
     import pandas_market_calendars as mcal
     day = now.astimezone(NY).date()
@@ -118,7 +118,7 @@ def watchlist_age_problem(now):
     paths = [HERE / "watchlist.json", HERE / "watchlist_risky.json"]
     newest = max((p.stat().st_mtime for p in paths if p.exists()), default=0)
     age = now - dt.datetime.fromtimestamp(newest, dt.timezone.utc)
-    if age <= dt.timedelta(minutes=175):        # runs every 2 hours (3 a day), each up to 55 min
+    if age <= dt.timedelta(minutes=135):        # runs hourly, each up to 55 min
         return {}
     hours = age.total_seconds() / 3600
     when = "never" if not newest else f"{hours:.1f} hours ago"

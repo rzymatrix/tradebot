@@ -1,6 +1,6 @@
 ﻿# setup_schedule.ps1 - run once to create both weekday scheduled tasks.
 #
-# PaperTrader          16:35 Kyiv (= 9:35 New York), then every 2 hours until 20:35 (3 runs): Claude
+# PaperTrader          16:35 Kyiv (= 9:35 New York), then every 60 minutes until 22:35: Claude
 #                      analyses the market and rewrites watchlist.json (run_daily.ps1).
 # PaperTraderIntraday  every 5 minutes, 15:30-23:59 Kyiv: trader_ibkr.py and intraday_momentum.py
 #                      place/manage paper orders for both bots, main and risky (run_intraday.ps1).
@@ -32,11 +32,12 @@ function New-PsAction($file) {
         -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$dir\$file`""
 }
 
-# Market analysis: 16:35, 18:35 and 20:35 (3 runs; was hourly until 09 Dec - saves Claude usage).
+# Market analysis: 16:35, then every 60 minutes until 22:35 (7 runs; US close is 23:00 Kyiv).
+# (3 runs every 2 hours on 09 Dec only; back to hourly at the user's request.)
 # IgnoreNew + a 55-minute limit mean two analyses never run at the same time.
 $daily = New-ScheduledTaskTrigger -Weekly -DaysOfWeek $days -At "16:35"
 $dailyRep = New-ScheduledTaskTrigger -Once -At "16:35" `
-    -RepetitionInterval (New-TimeSpan -Minutes 120) -RepetitionDuration (New-TimeSpan -Hours 4 -Minutes 1)
+    -RepetitionInterval (New-TimeSpan -Minutes 60) -RepetitionDuration (New-TimeSpan -Hours 6 -Minutes 1)
 $daily.Repetition = $dailyRep.Repetition
 $dailySettings = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 55) `
     -MultipleInstances IgnoreNew
@@ -120,4 +121,4 @@ if (Want "PaperTraderGateway") { Register-ScheduledTask -TaskName "PaperTraderGa
     -Trigger $logon -Settings $gwSettings -Force | Out-Null }
 
 Get-ScheduledTask -TaskName PaperTrader, PaperTraderIntraday, PaperTraderReport, PaperTraderPreCheck, PaperTraderReview, PaperTraderGateway, PaperTraderImprove, PaperTraderStudy, PaperTraderStudyWeekend, PaperTraderLab, PaperTraderTournament | Format-Table TaskName, State
-"Created: PaperTrader (weekdays 16:35, 18:35, 20:35), PaperTraderIntraday (weekdays every 5 min, 15:30-23:59), PaperTraderReport (weekdays 23:10, Telegram) PaperTraderPreCheck (10 min before the open, Telegram), PaperTraderReview (weekdays 23:25), PaperTraderImprove (00:05 Tue-Sat), PaperTraderStudy (01:45 Tue-Sat, 1 h), PaperTraderStudyWeekend (Sat/Sun 06:00, 3 h), PaperTraderLab (daily 03:00, 1 h), PaperTraderTournament (~20 min before the US close) and PaperTraderGateway (at sign-in)."
+"Created: PaperTrader (weekdays hourly 16:35-22:35), PaperTraderIntraday (weekdays every 5 min, 15:30-23:59), PaperTraderReport (weekdays 23:10, Telegram) PaperTraderPreCheck (10 min before the open, Telegram), PaperTraderReview (weekdays 23:25), PaperTraderImprove (00:05 Tue-Sat), PaperTraderStudy (01:45 Tue-Sat, 1 h), PaperTraderStudyWeekend (Sat/Sun 06:00, 3 h), PaperTraderLab (daily 03:00, 1 h), PaperTraderTournament (~20 min before the US close) and PaperTraderGateway (at sign-in)."
