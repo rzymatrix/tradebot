@@ -11,6 +11,10 @@
 # A failure is sent to Telegram.
 
 $dir = Split-Path -Parent $MyInvocation.MyCommand.Path
+# Use the installed Python, not the Microsoft Store "python" alias: an App Installer update on
+# 09 Dec put that alias first in PATH and every run failed with "Python was not found".
+$pyBin = Join-Path $env:LOCALAPPDATA "Python\bin"
+if (Test-Path "$pyBin\python.exe") { $env:PATH = "$pyBin;$env:PATH" }
 Set-Location $dir
 $env:PYTHONIOENCODING = "utf-8"
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
