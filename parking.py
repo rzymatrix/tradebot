@@ -71,10 +71,10 @@ def main():
     now = dt.datetime.now(NY)
     today = now.date().isoformat()
     if not (a.dry or a.force):
-        from tournament import minutes_to_close
+        from tournament import WINDOW, minutes_to_close
         left = minutes_to_close(now)
-        if left is None or not 12 <= left <= 25:
-            print("Not 12-25 minutes before the US close. Nothing to do.")
+        if left is None or not WINDOW[0] <= left <= WINDOW[1]:
+            print(f"Not {WINDOW[0]}-{WINDOW[1]} minutes before the US close. Nothing to do.")
             return 0
         last = json.loads(STATE.read_text(encoding="utf-8")).get("last_day") if STATE.exists() else None
         if last == today:
@@ -126,6 +126,9 @@ def main():
                     if t.orderStatus.status in ("PreSubmitted", "Submitted", "Filled"):
                         break
                 print(f"  {side} {qty} {fund} market-on-close (target ${target:,.0f}, {ref}) - {t.orderStatus.status}")
+                if t.orderStatus.status not in ("PreSubmitted", "Submitted", "Filled"):
+                    msgs = "; ".join(e.message for e in t.log if e.message)
+                    print(f"  {fund}: market-on-close order failed (status {t.orderStatus.status or 'none'}) {msgs}")
     finally:
         ib.disconnect()
     if not a.dry:

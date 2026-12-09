@@ -47,6 +47,8 @@ You are the critic: you check, you don't decide. For each proposed **promotion t
 reasons the numbers mislead:
 - too few independent trades (many on one sell-off day, or one stock or sector making the profit),
 - one lucky outlier carrying the average (check the median and the result without the best trade),
+- the rules already require beating SPY over the same days with t >= 2 (`excess_pct`, `t` in the
+  evidence); check that this isn't one market phase (e.g. all trades in a single rebound),
 - live results far from the strategy's backtest (`META["backtest"]`) in either direction,
 - a market that changed (e.g. all trades in an uptrend, and the market is now below its 200dma),
 - anything that looks like a bug (prices, dates, repeated trades).

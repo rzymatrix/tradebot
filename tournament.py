@@ -61,11 +61,21 @@ LIMITS = {
     "max_position": 6_000.0,       # most in one stock (real orders)
     "promote_min_trades": 20,      # closed virtual trades before it can go live...
     "promote_min_days": 30,        # ...and days in the tournament
-    "promote_min_avg_pct": 0.3,    # average trade after costs, %
+    # Every trade is judged by its return minus SPY's over the same days ("excess"), so a rising
+    # market doesn't promote everything, and by a t-statistic (average / standard error), because
+    # one swing trade varies by 5-8%: an average over 20 trades alone is close to a coin flip.
+    "promote_min_avg_pct": 0.3,    # average excess per trade after costs, %
+    "promote_min_t": 2.0,          # ...and its t-statistic (09 Dec review)
     "max_drawdown_pct": 15.0,      # virtual book drawdown that blocks promotion / demotes
-    "demote_window": 20,           # live: average of the last N trades below 0 -> back to virtual
-    "off_min_trades": 40,          # virtual: this many trades with an average below 0 -> off
+    "demote_window": 40,           # live/assigned: the last N trades' excess average below 0...
+    "demote_max_t": -1.0,          # ...with t at or below this -> back to virtual / paused
+    "off_min_trades": 40,          # virtual: this many trades, excess below 0 with t <= demote_max_t -> off
 }
+# Minutes before the exchange close in which the near-close run acts (once a day). NYSE stops
+# taking market-on-close orders 10 minutes before the close, so even the latest start (18 min)
+# leaves room for a slow run. The task starts every 10 minutes from 19:20 to 22:50 Kyiv and the
+# exchange calendar picks the run, so half days (13:00 close) and clock-change weeks work too.
+WINDOW = (18, 35)
 CLIENT_ID = 19
 REF = "lab-"
 PAPER_PORT = 4002
@@ -237,8 +247,8 @@ def cmd_day(force=False, dry=False):
     today = now.date().isoformat()
     if not force:
         left = minutes_to_close(now)
-        if left is None or not 12 <= left <= 25:
-            print(f"Not 12-25 minutes before the US close ({'closed today' if left is None else f'{left:.0f} min'}). Nothing to do.")
+        if left is None or not WINDOW[0] <= left <= WINDOW[1]:
+            print(f"Not {WINDOW[0]}-{WINDOW[1]} minutes before the US close ({'closed today' if left is None else f'{left:.0f} min'}). Nothing to do.")
             return 0
     state = load_state()
     if state.get("last_day") == today and not force:
@@ -440,6 +450,9 @@ def place_live(actions, today, state, dry=False):
             taken.add(sym_ib)
             print(f"{a['symbol']}: REAL {a['side']} {qty:g} market-on-close, {book} book ({ref}) - "
                   f"{t.orderStatus.status} - {a['why']}")
+            if t.orderStatus.status not in ("PreSubmitted", "Submitted", "Filled"):
+                msgs = "; ".join(e.message for e in t.log if e.message)
+                print(f"{a['symbol']}: market-on-close order failed (status {t.orderStatus.status or 'none'}) {msgs}")
     finally:
         ib.disconnect()
 
@@ -524,14 +537,70 @@ def cmd_settle():
     return 0
 
 
+_SPY = None
+
+
+def spy_close():
+    global _SPY
+    if _SPY is None:
+        _SPY = load_px()["Close"]["SPY"].dropna()
+    return _SPY
+
+
+def excess_pct(x):
+    """The trade's % return minus SPY's from the entry close to the exit close."""
+    spy = spy_close()
+    a = spy.asof(pd.Timestamp(x["date_in"]))
+    b = spy.asof(pd.Timestamp(x["date_out"]))
+    if a != a or b != b:                 # no SPY price (NaN): judge it on its own return
+        return float(x["pnl_pct"])
+    return float(x["pnl_pct"]) - (b / a - 1) * 100
+
+
+def mean_t(v):
+    """(average, t-statistic = average / standard error); t is 0 with fewer than 2 values."""
+    n = len(v)
+    if not n:
+        return 0.0, 0.0
+    m = sum(v) / n
+    if n < 2:
+        return m, 0.0
+    sd = (sum((x - m) ** 2 for x in v) / (n - 1)) ** 0.5
+    return m, (m / (sd / n ** 0.5) if sd > 0 else 0.0)
+
+
 def stats(name, s, trades):
     t = [x for x in trades if x["strategy"] == name]
     pct = [float(x["pnl_pct"]) for x in t]
+    exc = [excess_pct(x) for x in t]
+    ex_avg, ex_t = mean_t(exc)
+    last_avg, last_t = mean_t(exc[-LIMITS["demote_window"]:])
     return {"trades": len(t), "win_pct": round(100 * sum(p > 0 for p in pct) / len(pct)) if pct else 0,
             "avg_pct": sum(pct) / len(pct) if pct else 0.0,
-            "last_avg_pct": (sum(pct[-LIMITS["demote_window"]:]) / len(pct[-LIMITS["demote_window"]:])) if pct else 0.0,
+            "excess_pct": ex_avg, "t": ex_t, "last_excess_pct": last_avg, "last_t": last_t,
             "pnl": sum(float(x["pnl"]) for x in t), "days": (dt.date.today() - dt.date.fromisoformat(s["joined"])).days,
             "open": len(s["positions"]), "equity": s.get("equity", BOOK), "max_dd_pct": s.get("max_dd_pct", 0.0)}
+
+
+def losing(st):
+    """Live or assigned: the last demote_window trades clearly trail SPY."""
+    return (st["trades"] >= LIMITS["demote_window"] and st["last_excess_pct"] < 0
+            and st["last_t"] <= LIMITS["demote_max_t"])
+
+
+def losing_why(st):
+    return (f"last {LIMITS['demote_window']} trades trailed SPY by {st['last_excess_pct']:+.2f}% each "
+            f"(t {st['last_t']:.1f})")
+
+
+def dead(st):
+    """Virtual or paused: enough trades, clearly trailing SPY."""
+    return (st["trades"] >= LIMITS["off_min_trades"] and st["excess_pct"] < 0
+            and st["t"] <= LIMITS["demote_max_t"])
+
+
+def dead_why(st):
+    return f"{st['trades']} trades trailing SPY by {st['excess_pct']:+.2f}% each (t {st['t']:.1f})"
 
 
 def cmd_decide():
@@ -544,41 +613,42 @@ def cmd_decide():
         st = stats(name, s, trades)
         ev = {k: (round(v, 3) if isinstance(v, float) else v) for k, v in st.items()}
         if s["status"] == "assigned":            # a bot's swing money (bots.py): pause on bad results
-            if st["trades"] >= LIMITS["demote_window"] and st["last_avg_pct"] < 0:
+            if losing(st):
                 moves.append({"strategy": name, "from": "assigned", "to": "paused", "evidence": ev,
-                              "why": f"last {LIMITS['demote_window']} trades averaged {st['last_avg_pct']:+.2f}%"})
+                              "why": losing_why(st)})
             elif st["max_dd_pct"] > LIMITS["max_drawdown_pct"]:
                 moves.append({"strategy": name, "from": "assigned", "to": "paused", "evidence": ev,
                               "why": f"drawdown {st['max_dd_pct']:.1f}% > {LIMITS['max_drawdown_pct']}%"})
             continue
         if s["status"] == "paused":              # resumes like a promotion (needs the critic)
-            if st["trades"] >= LIMITS["off_min_trades"] and st["avg_pct"] < 0:
+            if dead(st):
                 moves.append({"strategy": name, "from": "paused", "to": "off", "evidence": ev,
-                              "why": f"{st['trades']} trades averaging {st['avg_pct']:+.2f}%"})
-            elif st["last_avg_pct"] >= LIMITS["promote_min_avg_pct"] and st["max_dd_pct"] <= LIMITS["max_drawdown_pct"]:
+                              "why": dead_why(st)})
+            elif (st["last_excess_pct"] >= LIMITS["promote_min_avg_pct"] and st["last_t"] >= LIMITS["promote_min_t"]
+                  and st["max_dd_pct"] <= LIMITS["max_drawdown_pct"]):
                 moves.append({"strategy": name, "from": "paused", "to": "assigned", "evidence": ev,
-                              "why": f"last trades averaged {st['last_avg_pct']:+.2f}% again"})
+                              "why": f"last trades beat SPY by {st['last_excess_pct']:+.2f}% each (t {st['last_t']:.1f}) again"})
             continue
         if s["status"] == "live":
-            if st["trades"] >= LIMITS["demote_window"] and st["last_avg_pct"] < 0:
+            if losing(st):
                 moves.append({"strategy": name, "from": "live", "to": "virtual", "evidence": ev,
-                              "why": f"last {LIMITS['demote_window']} trades averaged {st['last_avg_pct']:+.2f}%"})
+                              "why": losing_why(st)})
             elif st["max_dd_pct"] > LIMITS["max_drawdown_pct"]:
                 moves.append({"strategy": name, "from": "live", "to": "virtual", "evidence": ev,
                               "why": f"drawdown {st['max_dd_pct']:.1f}% > {LIMITS['max_drawdown_pct']}%"})
         elif s["status"] == "virtual":
-            if st["trades"] >= LIMITS["off_min_trades"] and st["avg_pct"] < 0:
+            if dead(st):
                 moves.append({"strategy": name, "from": "virtual", "to": "off", "evidence": ev,
-                              "why": f"{st['trades']} trades averaging {st['avg_pct']:+.2f}%"})
+                              "why": dead_why(st)})
             elif (st["trades"] >= LIMITS["promote_min_trades"] and st["days"] >= LIMITS["promote_min_days"]
-                  and st["avg_pct"] >= LIMITS["promote_min_avg_pct"] and st["pnl"] > 0
-                  and st["max_dd_pct"] <= LIMITS["max_drawdown_pct"]):
-                ready.append((st["avg_pct"], name, ev))
+                  and st["excess_pct"] >= LIMITS["promote_min_avg_pct"] and st["t"] >= LIMITS["promote_min_t"]
+                  and st["pnl"] > 0 and st["max_dd_pct"] <= LIMITS["max_drawdown_pct"]):
+                ready.append((st["t"], name, ev))
     room = LIMITS["max_live"] - len(live) + sum(m["to"] != "live" and m["from"] == "live" for m in moves)
-    for avg, name, ev in sorted(ready, reverse=True)[:max(0, room)]:
+    for _, name, ev in sorted(ready, reverse=True)[:max(0, room)]:
         moves.append({"strategy": name, "from": "virtual", "to": "live", "evidence": ev,
-                      "why": f"{ev['trades']} trades averaging {avg:+.2f}% after costs, "
-                             f"drawdown {ev['max_dd_pct']:.1f}%"})
+                      "why": f"{ev['trades']} trades beating SPY by {ev['excess_pct']:+.2f}% each after costs "
+                             f"(t {ev['t']:.1f}), drawdown {ev['max_dd_pct']:.1f}%"})
     TDIR.mkdir(parents=True, exist_ok=True)
     PUBLIC.mkdir(parents=True, exist_ok=True)
     text = json.dumps({"date": today, "moves": moves, "limits": LIMITS}, indent=1)
@@ -625,15 +695,16 @@ def cmd_apply():
 def write_scoreboard(state=None):
     state = state or load_state()
     trades = read_trades()
-    lines = ["| strategy | status | since | trades | win | avg/trade | P&L | book | max dd | open |",
-             "|---|---|---|---|---|---|---|---|---|---|"]
+    lines = ["| strategy | status | since | trades | win | avg/trade | vs SPY/trade | t | P&L | book | max dd | open |",
+             "|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for name, s in sorted(state["strategies"].items(), key=lambda kv: kv[1]["status"]):
         st = stats(name, s, trades)
         lines.append(f"| {name} | {s['status']} | {s['since']} | {st['trades']} | {st['win_pct']}% | "
-                     f"{st['avg_pct']:+.2f}% | {st['pnl']:+,.0f} | {st['equity']:,.0f} | "
+                     f"{st['avg_pct']:+.2f}% | {st['excess_pct']:+.2f}% | {st['t']:.1f} | {st['pnl']:+,.0f} | {st['equity']:,.0f} | "
                      f"{st['max_dd_pct']:.1f}% | {st['open']} |")
     text = ("# Strategy tournament\n\nVirtual books of $100,000 each, filled at the official close "
-            "+0.1% costs per side.\n\n" + "\n".join(lines) + "\n")
+            "+0.1% costs per side. \"vs SPY\" is each trade's return minus SPY's over the same days; t is that "
+            "average divided by its standard error (promotion needs t >= 2).\n\n" + "\n".join(lines) + "\n")
     PUBLIC.mkdir(parents=True, exist_ok=True)
     (PUBLIC / "scoreboard.md").write_text(text, encoding="utf-8")
     return text
@@ -645,7 +716,8 @@ def cmd_short():
     out = []
     for name, s in state["strategies"].items():
         st = stats(name, s, trades)
-        out.append(f"{name} ({s['status']}): {st['trades']} trades, avg {st['avg_pct']:+.2f}%, "
+        out.append(f"{name} ({s['status']}): {st['trades']} trades, avg {st['avg_pct']:+.2f}% "
+                   f"({st['excess_pct']:+.2f}% vs SPY, t {st['t']:.1f}), "
                    f"P&L {st['pnl']:+,.0f}, {st['open']} open")
     print("Tournament: " + ("; ".join(out) if out else "no strategies yet"))
     return 0

@@ -16,7 +16,8 @@
 # PaperTraderStudy    01:45 Kyiv Tue-Sat: 1-hour study session (run_study.ps1 -Minutes 60).
 # PaperTraderStudyWeekend 06:00 Kyiv Sat and Sun: 3-hour study session (run_study.ps1 -Minutes 180).
 # PaperTraderLab      03:00 Kyiv daily: 1-hour strategy lab + tournament critic (run_study.ps1 -Skill strategy-lab).
-# PaperTraderTournament 21:40/22:40 Kyiv weekdays: strategy tournament near the close (run_tournament.ps1).
+# PaperTraderTournament every 10 min 19:20-22:50 Kyiv weekdays: strategy tournament near the close
+#                       (run_tournament.ps1; acts once, 18-35 min before the exchange close).
 # PaperTraderGateway  at Windows sign-in: starts IB Gateway through IBC (start_gateway.ps1).
 # Remove with: Unregister-ScheduledTask -TaskName PaperTrader,PaperTraderIntraday,PaperTraderReport,PaperTraderPreCheck,PaperTraderReview,PaperTraderGateway,PaperTraderImprove,PaperTraderStudy,PaperTraderStudyWeekend,PaperTraderLab,PaperTraderTournament -Confirm:$false
 
@@ -104,12 +105,13 @@ $labTrigger = New-ScheduledTaskTrigger -Daily -At "03:00"
 if (Want "PaperTraderLab") { Register-ScheduledTask -TaskName "PaperTraderLab" -Action $labAction `
     -Trigger $labTrigger -Settings $studySettings -Force | Out-Null }
 
-# Strategy tournament: signals and market-on-close orders ~20 minutes before the US close
-# (two triggers for the clock-change weeks; the script acts only in the right window, once a day)
-$tourTriggers = @(
-    (New-ScheduledTaskTrigger -Weekly -DaysOfWeek $days -At "21:40"),
-    (New-ScheduledTaskTrigger -Weekly -DaysOfWeek $days -At "22:40")
-)
+# Strategy tournament: signals and market-on-close orders 18-35 minutes before the US close.
+# Starts every 10 minutes from 19:20 to 22:50 Kyiv; the scripts check the exchange calendar and act
+# once, so half days (13:00 New York = 20:00 Kyiv) and the clock-change weeks are covered.
+$tourTriggers = New-ScheduledTaskTrigger -Weekly -DaysOfWeek $days -At "19:20"
+$tourRep = New-ScheduledTaskTrigger -Once -At "19:20" `
+    -RepetitionInterval (New-TimeSpan -Minutes 10) -RepetitionDuration (New-TimeSpan -Hours 3 -Minutes 31)
+$tourTriggers.Repetition = $tourRep.Repetition
 $tourSettings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 10) -MultipleInstances IgnoreNew
 if (Want "PaperTraderTournament") { Register-ScheduledTask -TaskName "PaperTraderTournament" -Action (New-PsAction "run_tournament.ps1") `
     -Trigger $tourTriggers -Settings $tourSettings -Force | Out-Null }
@@ -121,4 +123,4 @@ if (Want "PaperTraderGateway") { Register-ScheduledTask -TaskName "PaperTraderGa
     -Trigger $logon -Settings $gwSettings -Force | Out-Null }
 
 Get-ScheduledTask -TaskName PaperTrader, PaperTraderIntraday, PaperTraderReport, PaperTraderPreCheck, PaperTraderReview, PaperTraderGateway, PaperTraderImprove, PaperTraderStudy, PaperTraderStudyWeekend, PaperTraderLab, PaperTraderTournament | Format-Table TaskName, State
-"Created: PaperTrader (weekdays hourly 16:35-22:35), PaperTraderIntraday (weekdays every 5 min, 15:30-23:59), PaperTraderReport (weekdays 23:10, Telegram) PaperTraderPreCheck (10 min before the open, Telegram), PaperTraderReview (weekdays 23:25), PaperTraderImprove (00:05 Tue-Sat), PaperTraderStudy (01:45 Tue-Sat, 1 h), PaperTraderStudyWeekend (Sat/Sun 06:00, 3 h), PaperTraderLab (daily 03:00, 1 h), PaperTraderTournament (~20 min before the US close) and PaperTraderGateway (at sign-in)."
+"Created: PaperTrader (weekdays hourly 16:35-22:35), PaperTraderIntraday (weekdays every 5 min, 15:30-23:59), PaperTraderReport (weekdays 23:10, Telegram) PaperTraderPreCheck (10 min before the open, Telegram), PaperTraderReview (weekdays 23:25), PaperTraderImprove (00:05 Tue-Sat), PaperTraderStudy (01:45 Tue-Sat, 1 h), PaperTraderStudyWeekend (Sat/Sun 06:00, 3 h), PaperTraderLab (daily 03:00, 1 h), PaperTraderTournament (once, 18-35 min before the US close) and PaperTraderGateway (at sign-in)."

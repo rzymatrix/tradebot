@@ -47,7 +47,8 @@ books keep their own shares, and it never counts as "invested" for the exposure 
      For risky it only manages old breakout positions (its swing money trades dip in a leader).
    - `intraday_momentum.py` - intraday momentum on 5-minute bars (VWAP + 20-bar EMA + volume),
      protective stops, flat before the close. Follows the latest market posture (updated hourly) for new buys.
-   - **~20 minutes before the close (`run_tournament.ps1`)**: `tournament.py day` (the strategies,
+   - **18-35 minutes before the close (`run_tournament.ps1`; starts every 10 minutes 19:20-22:50 Kyiv, acts once by the
+     exchange calendar, so half days and clock-change weeks work; a rejected market-on-close order goes to Telegram)**: `tournament.py day` (the strategies,
      including risky's dip-in-a-leader orders) and `parking.py` (idle cash into RSP or SGOV Treasury bills).
 0. **Pre-market check (`run_precheck.ps1`, 10 minutes before the US open)** - `health_check.py` checks
    IB Gateway (logged in to a paper account), the scheduled tasks, the claude CLI, the FMP key and
@@ -123,18 +124,21 @@ books keep their own shares, and it never counts as "invested" for the exposure 
      Scoreboard of ideas: `lessons/strategies/scoreboard.md`.
    - **Tournament (`tournament.py`):** every strategy in `strategies/` (first one:
      `dip_in_leader.py`, from the study sessions) has a virtual $100,000 book, filled at the official
-     close plus 0.1% costs per side. About 20 minutes before the US close
+     close plus 0.1% costs per side. 18-35 minutes before the US close
      (`run_tournament.ps1`, task `PaperTraderTournament`) it records each strategy's buys and sells;
      at night it fills them at the close and applies fixed rules (`LIMITS` in `tournament.py`):
-     a virtual strategy goes **live** after at least 20 trades and 30 days averaging +0.3% or more
-     with a drawdown under 15%; a live one goes back to virtual if its last 20 trades average below 0;
-     a virtual one is switched **off** after 40 trades averaging below 0. At most 3 live at once.
+     each trade counts as its return **minus SPY's over the same days**, and the average must be clear
+     of noise (t-statistic = average / standard error). A virtual strategy goes **live** after at least
+     20 trades and 30 days beating SPY by +0.3% or more per trade with t >= 2 and a drawdown under 15%;
+     a live one goes back to virtual if its last 40 trades trail SPY with t <= -1 (or the drawdown
+     passes 15%); a virtual one is switched **off** after 40 trades trailing SPY with t <= -1.
+     At most 3 live at once.
    - **Live** strategies place real paper orders (market-on-close) from a third book, **Lab**
      ($100,000, orders tagged `lab-`, in the daily report): at most $30,000 per strategy and $6,000
      per stock, never a stock another bot holds.
    - **Assigned:** a strategy can trade a bot's own swing money instead (`bots.py`
      `"swing_entries"`, your decision): dip_in_leader trades the risky book (orders `rdl-`). If its
-     last 20 trades average below 0 or its drawdown passes 15% it is **paused** (no new buys); it
+     last 40 trades trail SPY with t <= -1 or its drawdown passes 15% it is **paused** (no new buys); it
      resumes only with the critic's approval.
      `dip_in_leader_rs90.py` is the same rule limited to the RS top 10% (the 09 Dec study's
      suggestion), running virtually beside it so you can compare before choosing it in `bots.py`.

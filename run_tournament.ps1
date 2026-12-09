@@ -1,8 +1,9 @@
-# run_tournament.ps1 - the steps ~15-20 minutes before the US close.
+# run_tournament.ps1 - the steps 18-35 minutes before the US close.
 #
-# Scheduled by setup_schedule.ps1 as PaperTraderTournament at 21:40 and 22:40 Kyiv on weekdays
-# (two triggers because the US close is 22:00 or 23:00 Kyiv depending on the clock changes).
-# Both scripts act only 12-25 minutes before the close, once a day:
+# Scheduled by setup_schedule.ps1 as PaperTraderTournament every 10 minutes from 19:20 to 22:50 Kyiv
+# on weekdays (half days close at 20:00 Kyiv; the clock-change weeks move the close by an hour).
+# NYSE stops taking market-on-close orders 10 minutes before the close; a rejected order is alerted.
+# Both scripts act only 18-35 minutes before the close (tournament.WINDOW), once a day:
 #   tournament.py day  every strategy's virtual buys and sells at near-close prices, and the real
 #                      market-on-close orders (the risky book's dip-in-a-leader trades, and any
 #                      strategy that earned real orders in the Lab book)
