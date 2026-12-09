@@ -33,7 +33,7 @@ for ($i = 0; $i -lt 60; $i++) {
 $start = Get-Date
 $deadline = $start.AddMinutes($Minutes)
 @{ start = $start.ToString("s"); deadline = $deadline.ToString("s"); minutes = $Minutes } |
-    ConvertTo-Json | Out-File -Encoding utf8 "$dir\lessons\study\session.json"
+    ConvertTo-Json | ForEach-Object { [IO.File]::WriteAllText("$dir\lessons\study\session.json", $_) }  # no BOM
 
 $tools = "Read,Glob,Grep,Skill,WebSearch,WebFetch,Edit(lessons/**),Edit(research/**),Bash(python study_tools.py:*)"
 if ($lab) {

@@ -42,7 +42,7 @@ PROTECTED = ["config.json", "config_risky.json", "fills_ledger.csv", "watchlist.
 
 def remaining():
     try:
-        s = json.loads(SESSION.read_text(encoding="utf-8"))
+        s = json.loads(SESSION.read_text(encoding="utf-8-sig"))
         end = dt.datetime.fromisoformat(s["deadline"])
         return max(0.0, (end - dt.datetime.now()).total_seconds() / 60)
     except (OSError, ValueError, KeyError):
